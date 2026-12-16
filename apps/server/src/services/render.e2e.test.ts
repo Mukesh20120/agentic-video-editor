@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, InjectOptions } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { FakeAiClient } from '../../../../packages/core/test/fakeAi';
 import { makeClip } from '../../test/makeClip';
@@ -13,6 +13,10 @@ import { createContext, type AppContext } from '../context';
 let dataDir: string;
 let ctx: AppContext;
 let app: FastifyInstance;
+const PORT = 3002;
+const HOST = `localhost:${PORT}`;
+/** inject with an allowed Host header (the host/origin guard rejects light-my-request's default localhost:80). */
+const inj = (o: InjectOptions) => app.inject({ ...o, headers: { host: HOST, ...(o.headers ?? {}) } });
 
 beforeAll(async () => {
   dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'ave-e2e-'));
@@ -34,7 +38,7 @@ beforeAll(async () => {
     testConnection: async () => ({ ok: false, message: 'n/a' }),
   });
   await ctx.queue.recover();
-  app = buildApp(ctx, { logger: false });
+  app = buildApp(ctx, { logger: false, port: PORT, webPort: 5173 });
   await app.ready();
 });
 afterAll(async () => {
@@ -52,7 +56,7 @@ describe('render e2e (real ffmpeg)', () => {
   it('remove-silence (medium) + normalize-loudness export: duration, A/V sync, no tmp files', async () => {
     const clip = path.join(dataDir, 'in.mp4');
     await makeClip(clip, [{ tone: 2, silence: 2 }, { tone: 2, silence: 2 }, { tone: 2, silence: 0 }]);
-    const up = await app.inject({
+    const up = await inj({
       method: 'POST', url: '/api/projects',
       ...multipart([{ name: 'e2e', footageType: 'camera', language: 'en' }, { field: 'file', filename: 'in.mp4', content: await fs.readFile(clip) }]),
     });
@@ -61,12 +65,12 @@ describe('render e2e (real ffmpeg)', () => {
     await ctx.queue.onIdle();
 
     for (const payload of [{ type: 'remove-silence', params: { strength: 'medium' } }, { type: 'normalize-loudness' }]) {
-      const r = await app.inject({ method: 'POST', url: `/api/projects/${projectId}/operations`, payload });
+      const r = await inj({ method: 'POST', url: `/api/projects/${projectId}/operations`, payload });
       expect(r.statusCode).toBe(201);
     }
     await ctx.queue.onIdle();
 
-    const exp = await app.inject({ method: 'POST', url: `/api/projects/${projectId}/export` });
+    const exp = await inj({ method: 'POST', url: `/api/projects/${projectId}/export` });
     expect(exp.statusCode).toBe(202);
     const { jobId } = exp.json();
     await ctx.queue.onIdle();
@@ -75,7 +79,7 @@ describe('render e2e (real ffmpeg)', () => {
     expect(job).toMatchObject({ status: 'done', progress: 100, type: 'export' });
     expect(job.warnings ?? []).toEqual([]);
 
-    const { project } = (await app.inject({ method: 'GET', url: `/api/projects/${projectId}` })).json();
+    const { project } = (await inj({ method: 'GET', url: `/api/projects/${projectId}` })).json();
     expect(project.exports).toHaveLength(1);
     const rec = project.exports[0];
     expect(rec.videoFile).toMatch(/^renders\/export-[\w.-]+\.mp4$/);
@@ -95,35 +99,35 @@ describe('render e2e (real ffmpeg)', () => {
     expect(renders.filter((f) => f.startsWith('work-'))).toEqual([]);
 
     // served by the media route
-    const media = await app.inject({ method: 'GET', url: `/api/projects/${projectId}/media/${rec.videoFile}`, headers: { range: 'bytes=0-9' } });
+    const media = await inj({ method: 'GET', url: `/api/projects/${projectId}/media/${rec.videoFile}`, headers: { range: 'bytes=0-9' } });
     expect(media.statusCode).toBe(206);
   }, 60_000);
 
   it('captions: export writes an SRT next to the mp4; preview renders from the proxy and is reported as latestPreview', async () => {
     const clip = path.join(dataDir, 'cap.mp4');
     await makeClip(clip, [{ tone: 2, silence: 0 }]);
-    const up = await app.inject({
+    const up = await inj({
       method: 'POST', url: '/api/projects',
       ...multipart([{ name: 'cap', footageType: 'camera', language: 'en' }, { field: 'file', filename: 'cap.mp4', content: await fs.readFile(clip) }]),
     });
     const { projectId } = up.json();
     await ctx.queue.onIdle();
-    const add = await app.inject({ method: 'POST', url: `/api/projects/${projectId}/operations`, payload: { type: 'captions' } });
+    const add = await inj({ method: 'POST', url: `/api/projects/${projectId}/operations`, payload: { type: 'captions' } });
     expect(add.statusCode).toBe(201);
     await ctx.queue.onIdle();
 
-    const prev = await app.inject({ method: 'POST', url: `/api/projects/${projectId}/preview` });
+    const prev = await inj({ method: 'POST', url: `/api/projects/${projectId}/preview` });
     expect(prev.statusCode).toBe(202);
     await ctx.queue.onIdle();
     const pjob = ctx.queue.get(prev.json().jobId)!;
     expect(pjob.error).toBeUndefined();
     expect(pjob.status).toBe('done');
 
-    const exp = await app.inject({ method: 'POST', url: `/api/projects/${projectId}/export` });
+    const exp = await inj({ method: 'POST', url: `/api/projects/${projectId}/export` });
     await ctx.queue.onIdle();
     expect(ctx.queue.get(exp.json().jobId)?.status).toBe('done');
 
-    const body = (await app.inject({ method: 'GET', url: `/api/projects/${projectId}` })).json();
+    const body = (await inj({ method: 'GET', url: `/api/projects/${projectId}` })).json();
     expect(body.latestPreview).toMatch(/^renders\/preview-[\w.-]+\.mp4$/);
     const previewInfo = ffprobe(path.join(dataDir, 'projects', projectId, body.latestPreview));
     expect(previewInfo.streams.some((s: Stream & { height?: number }) => s.codec_type === 'video' && s.height === 240)).toBe(true);
@@ -131,7 +135,7 @@ describe('render e2e (real ffmpeg)', () => {
     expect(rec.srtFile).toMatch(/^renders\/export-[\w.-]+\.srt$/);
     const srt = await fs.readFile(path.join(dataDir, 'projects', projectId, rec.srtFile), 'utf8');
     expect(srt).toContain("hello {world's}");
-    const media = await app.inject({ method: 'GET', url: `/api/projects/${projectId}/media/${rec.srtFile}?download=1` });
+    const media = await inj({ method: 'GET', url: `/api/projects/${projectId}/media/${rec.srtFile}?download=1` });
     expect(media.statusCode).toBe(200);
     expect(media.headers['content-disposition']).toBe(`attachment; filename="${path.basename(rec.srtFile)}"`);
   }, 60_000);

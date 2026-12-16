@@ -5,7 +5,7 @@ import { pipeline } from 'node:stream/promises';
 import { compose, type FootageType } from '@ave/core';
 import type { FastifyInstance } from 'fastify';
 import type { AppContext } from '../context';
-import type { IngestJobPayload } from '../services/ingestService';
+import { deleteProject, type IngestJobPayload } from '../services/ingestService';
 import { ProjectLocks } from '../services/operationService';
 import { RENDER_FILE_RE } from '../services/renderService';
 import { HttpError, loadProject, type IdParams } from './http';
@@ -81,8 +81,13 @@ export function projectRoutes(app: FastifyInstance, ctx: AppContext): void {
 
   app.delete<{ Params: IdParams }>('/api/projects/:id', async (req, reply) => {
     const { id } = await loadProject(ctx, req.params.id);
-    for (const j of ctx.queue.activeJobs(id)) ctx.queue.cancel(j.id);
-    await ProjectLocks.run(id, () => ctx.repo.delete(id));
+    const active = ctx.queue.activeJobs(id);
+    for (const j of active) ctx.queue.cancel(j.id);
+    // Let an aborted running job finish its cleanup before the folder goes away.
+    for (let i = 0; i < 200 && active.some((j) => ['queued', 'running'].includes(ctx.queue.get(j.id)?.status ?? '')); i++) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    await deleteProject(ctx.repo, id);
     ctx.bus.publish(id, { kind: 'project', projectId: id });
     return reply.code(204).send();
   });

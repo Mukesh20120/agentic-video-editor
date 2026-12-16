@@ -2,7 +2,8 @@ import fs from 'node:fs';
 import fastifyMultipart from '@fastify/multipart';
 import fastifyStatic from '@fastify/static';
 import { UnknownOperationError } from '@ave/core';
-import Fastify, { type FastifyInstance } from 'fastify';
+import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
+import { config } from './config';
 import type { AppContext } from './context';
 import { JobNotFoundError, JobStateError } from './jobs/queue';
 import { eventRoutes } from './routes/events';
@@ -17,7 +18,31 @@ import { InvalidProjectIdError } from './storage/projectRepo';
 
 export const UPLOAD_LIMIT_BYTES = 8 * 1024 ** 3;
 
-export interface BuildAppOptions { logger?: boolean }
+export interface BuildAppOptions {
+  logger?: boolean;
+  /** Ports accepted in Host/Origin: the API server port and the Vite dev port (defaults from config). */
+  port?: number;
+  webPort?: number;
+}
+
+/**
+ * Guards against cross-site requests and DNS rebinding: the Host header must be
+ * localhost/127.0.0.1 on the server or web dev port (the Vite proxy forwards the browser's Host),
+ * and a non-GET/HEAD request carrying an Origin must come from one of those origins.
+ */
+export function hostOriginGuard(ports: number[]): (req: FastifyRequest, reply: FastifyReply) => Promise<FastifyReply | undefined> {
+  const hosts = new Set(ports.flatMap((p) => [`localhost:${p}`, `127.0.0.1:${p}`]));
+  const origins = new Set([...hosts].map((h) => `http://${h}`));
+  return async (req, reply) => {
+    const host = (req.headers.host ?? '').toLowerCase();
+    if (!hosts.has(host)) return reply.code(403).send({ error: 'Forbidden host' });
+    const origin = req.headers.origin;
+    if (req.method !== 'GET' && req.method !== 'HEAD' && origin !== undefined && !origins.has(origin.toLowerCase())) {
+      return reply.code(403).send({ error: 'Forbidden origin' });
+    }
+    return undefined;
+  };
+}
 
 /** Maps an error to `{status, message}`; unknown errors are 500 with a generic message (no stack traces). */
 export function toHttpError(e: unknown): { status: number; message: string } {
@@ -38,6 +63,8 @@ export function buildApp(ctx: AppContext, opts: BuildAppOptions = {}): FastifyIn
     logger: opts.logger ? { level: 'info' } : false,
     forceCloseConnections: true, // SSE streams must not keep close() waiting
   });
+
+  app.addHook('onRequest', hostOriginGuard([opts.port ?? config.port, opts.webPort ?? config.webPort]));
 
   fs.mkdirSync(ctx.dataDir, { recursive: true });
   app.register(fastifyMultipart, { limits: { fileSize: UPLOAD_LIMIT_BYTES, files: 1, fields: 20 } });

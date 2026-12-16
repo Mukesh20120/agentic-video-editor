@@ -155,19 +155,26 @@ export class RenderService {
 
       if (mode === 'export') {
         let srtFile: string | undefined;
-        if (lines.length > 0) {
-          srtFile = output.replace(/\.mp4$/, '.srt');
-          await writeFileAtomic(path.join(dir, srtFile), toSrt(lines));
+        try {
+          if (lines.length > 0) {
+            srtFile = output.replace(/\.mp4$/, '.srt');
+            await writeFileAtomic(path.join(dir, srtFile), toSrt(lines));
+          }
+          const record: ExportRecord = {
+            id: randomUUID(), createdAt: new Date().toISOString(), videoFile: output, durationSec: decision.outputDurationSec,
+          };
+          if (srtFile) record.srtFile = srtFile;
+          await ProjectLocks.run(projectId, async () => {
+            const p = await this.repo.get(projectId);
+            if (!p) throw new ProjectNotFoundError(projectId);
+            await this.repo.save({ ...p, exports: [...p.exports, record] });
+          });
+        } catch (e) {
+          // Don't leave an export on disk that no ExportRecord points to.
+          await fs.rm(outputPath, { force: true });
+          if (srtFile) await fs.rm(path.join(dir, srtFile), { force: true });
+          throw e;
         }
-        const record: ExportRecord = {
-          id: randomUUID(), createdAt: new Date().toISOString(), videoFile: output, durationSec: decision.outputDurationSec,
-        };
-        if (srtFile) record.srtFile = srtFile;
-        await ProjectLocks.run(projectId, async () => {
-          const p = await this.repo.get(projectId);
-          if (!p) throw new ProjectNotFoundError(projectId);
-          await this.repo.save({ ...p, exports: [...p.exports, record] });
-        });
       } else {
         // Keep only the newest preview.
         const name = path.basename(output);

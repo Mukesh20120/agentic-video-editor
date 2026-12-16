@@ -33,23 +33,55 @@ export function registerIngestJob(queue: JobQueue, repo: ProjectRepository, bus:
       });
       bus.publish(projectId, { kind: 'project', projectId });
     } catch (e) {
-      await deleteProject(repo, projectId);
+      await deleteProject(repo, projectId).catch(() => {});
       bus.publish(projectId, { kind: 'project', projectId });
       throw e;
     }
   });
 }
 
-/** repo.delete, retried: a concurrent jobs.json write can briefly re-populate the folder (ENOTEMPTY). */
-async function deleteProject(repo: ProjectRepository, projectId: string): Promise<void> {
+/**
+ * repo.delete, retried: a concurrent jobs.json write (or a job that is just winding down) can
+ * briefly re-populate the folder (ENOTEMPTY). Throws the last error if every attempt fails.
+ */
+export async function deleteProject(repo: ProjectRepository, projectId: string): Promise<void> {
   const dir = repo.dirOf(projectId);
+  let last: unknown;
   for (let i = 0; i < 5; i++) {
     try {
       await ProjectLocks.run(projectId, () => repo.delete(projectId));
       await fs.rm(dir, { recursive: true, force: true, maxRetries: 3 });
       return;
-    } catch {
+    } catch (e) {
+      last = e;
       await new Promise((r) => setTimeout(r, 50));
     }
   }
+  throw last;
+}
+
+/**
+ * Startup cleanup (call after `queue.recover()`, before `ops.recover()`): deletes projects whose
+ * import never finished: durationSec 0 and either an 'interrupted' ingest job, or a leftover
+ * `upload.*` file with no live job. Returns the deleted ids.
+ */
+export async function cleanupIncompleteProjects(
+  repo: ProjectRepository, queue: JobQueue, log: (msg: string) => void = () => {},
+): Promise<string[]> {
+  const deleted: string[] = [];
+  for (const p of await repo.list()) {
+    if (p.durationSec > 0) continue;
+    const jobs = await queue.list(p.id);
+    const interrupted = jobs.some((j) => j.type === 'ingest' && j.status === 'interrupted');
+    let leftoverUpload = false;
+    if (!interrupted && queue.activeJobs(p.id).length === 0) {
+      const files = await fs.readdir(repo.dirOf(p.id)).catch(() => [] as string[]);
+      leftoverUpload = files.some((f) => /^upload\.[a-z0-9]+$/.test(f));
+    }
+    if (!interrupted && !leftoverUpload) continue;
+    await deleteProject(repo, p.id);
+    deleted.push(p.id);
+    log(`Deleted project ${p.id} ("${p.name}"): its import was interrupted`);
+  }
+  return deleted;
 }

@@ -3,6 +3,7 @@ import { AgentSdkAiClient } from './ai/agentSdkClient';
 import { buildApp } from './app';
 import { config } from './config';
 import { createContext } from './context';
+import { cleanupIncompleteProjects } from './services/ingestService';
 import { CAPTION_FONT } from './services/renderService';
 import { CredentialStore } from './storage/credentials';
 import { WhisperCppTranscriber } from './transcribe/whisperCpp';
@@ -30,6 +31,7 @@ async function main(): Promise<void> {
 
   await ctx.render.recover(); // sweep render work dirs / .tmp outputs left by a crash
   await ctx.queue.recover();
+  await cleanupIncompleteProjects(ctx.repo, ctx.queue, (m) => console.warn(m));
   await ctx.ops.recover();
 
   if (!(await hasFontFamily(CAPTION_FONT))) {
