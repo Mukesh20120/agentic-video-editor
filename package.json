@@ -9,11 +9,12 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "dev": "tsx watch apps/server/src/main.ts",
+    "dev": "concurrently -n server,web -c blue,green \"npm run dev -w @ave/server\" \"npm run dev -w @ave/web\"",
     "setup:whisper": "bash scripts/setup-whisper.sh"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "concurrently": "^10.1.0",
     "tsx": "^4.23.16",
     "typescript": "^7.0.2",
     "vitest": "^5.1.2"
