@@ -57,13 +57,6 @@ function expectProgressFlags(args: string[]) {
   expect(args).toContain('-y');
 }
 
-function finalScript(plan: ReturnType<typeof buildRenderPlan>, args: string[]): string {
-  const path = argAfter(args, '-filter_complex_script');
-  const content = plan.filterScripts[path];
-  if (content === undefined) throw new Error(`no filter script for ${path}`);
-  return content;
-}
-
 describe('buildRenderPlan: segments', () => {
   it('2 kept segments at 30 fps -> 2 frame-snapped segment encodes', () => {
     const plan = buildRenderPlan(input());
@@ -187,6 +180,30 @@ describe('buildRenderPlan: segments', () => {
     expect(2 / 30 - ss).toBeLessThan(1e-6);
   });
 
+  it('snaps start and end to frames independently (each edge within half a frame)', () => {
+    // start 0.49 frames -> frame 0, end 1.51 frames -> frame 2: 2 frames.
+    // (rounding the length instead would give round(1.02) = 1 frame, end drifting 0.51 frame)
+    const kept = { start: 0.49 / 30, end: 1.51 / 30 };
+    const plan = buildRenderPlan(input({ decision: decision([kept]) }));
+    const seg = plan.segments[0]!;
+    expect(argAfter(seg.args, '-frames:v')).toBe('2');
+    const start = Number(argAfter(seg.args, '-ss'));
+    expect(Math.abs(start - kept.start)).toBeLessThanOrEqual(0.5 / 30);
+    expect(Math.abs(start + seg.durationSec - kept.end)).toBeLessThanOrEqual(0.5 / 30);
+  });
+
+  it('clamps the last segment end to the input duration', () => {
+    const past = buildRenderPlan(input({ decision: decision([{ start: 9, end: 10.3 }]) }));
+    expect(argAfter(past.segments[0]!.args, '-frames:v')).toBe('30');
+    expect(past.segments[0]!.durationSec).toBeCloseTo(1, 9);
+    // duration 9.99 s at 30 fps: frames 0..299 start before the end, but rounding
+    // 9.99 * 30 = 299.7 up would request a frame past the last whole one
+    const p2 = buildRenderPlan(
+      input({ probe: { ...probe, durationSec: 9.99 }, decision: decision([{ start: 9, end: 9.99 }]) }),
+    );
+    expect(argAfter(p2.segments[0]!.args, '-frames:v')).toBe('29');
+  });
+
   it('throws NothingToRenderError when nothing is kept', () => {
     expect(() => buildRenderPlan(input({ decision: decision([]) }))).toThrow(NothingToRenderError);
     expect(() => buildRenderPlan(input({ decision: decision([{ start: 1, end: 1.001 }]) }))).toThrow(
@@ -228,14 +245,15 @@ describe('buildRenderPlan: final pass', () => {
   it('without captions or loudnorm: script has no ass/loudnorm and maps vout/aout', () => {
     const plan = buildRenderPlan(input());
     expect(plan.measureArgs).toBeUndefined();
-    const args = plan.finalArgs();
-    const script = finalScript(plan, args);
-    expect(script).not.toContain('ass=');
-    expect(script).not.toContain('loudnorm');
-    expect(script).toContain('[0:v]null[vout]');
-    expect(script).toContain('[aout]');
+    const { args, script, loudnormApplied } = plan.final();
+    expect(loudnormApplied).toBe(false);
+    expect(script.path).toBe('/data/p1/work/final.filter');
+    expect(script.content).not.toContain('ass=');
+    expect(script.content).not.toContain('loudnorm');
+    expect(script.content).toContain('[0:v]null[vout]');
+    expect(script.content).toContain('[aout]');
     expect(argAfter(args, '-i')).toBe('/data/p1/work/joined.mkv');
-    expect(argAfter(args, '-filter_complex_script')).toBe('/data/p1/work/final.filter');
+    expect(argAfter(args, '-filter_complex_script')).toBe(script.path);
     expect(args.filter((a, i) => args[i - 1] === '-map')).toEqual(['[vout]', '[aout]']);
     expect(args).not.toContain('-vf');
     expect(args).not.toContain('-filter_complex');
@@ -243,7 +261,7 @@ describe('buildRenderPlan: final pass', () => {
   });
 
   it('export: crf 18 medium, AAC 192k 48k, yuv420p, faststart, .tmp.mp4 output', () => {
-    const args = buildRenderPlan(input()).finalArgs();
+    const { args } = buildRenderPlan(input()).final();
     expect(argAfter(args, '-crf')).toBe('18');
     expect(argAfter(args, '-preset')).toBe('medium');
     expect(argAfter(args, '-c:v')).toBe('libx264');
@@ -256,7 +274,7 @@ describe('buildRenderPlan: final pass', () => {
   });
 
   it('preview: crf 28 veryfast', () => {
-    const args = buildRenderPlan(input({ mode: 'preview' })).finalArgs();
+    const { args } = buildRenderPlan(input({ mode: 'preview' })).final();
     expect(argAfter(args, '-crf')).toBe('28');
     expect(argAfter(args, '-preset')).toBe('veryfast');
   });
@@ -266,52 +284,90 @@ describe('buildRenderPlan: final pass', () => {
       input({ decision: decision([{ start: 0, end: 2 }], [loud]), assPath: '/data/p1/work/captions.ass' }),
     );
     expect(plan.measureArgs).toBeDefined();
-    const args = plan.finalArgs(measured);
-    const script = finalScript(plan, args);
-    expect(script).toContain('[0:v]ass=filename=/data/p1/work/captions.ass[vout]');
-    expect(script).toContain(
+    const { script, loudnormApplied } = plan.final(measured);
+    expect(loudnormApplied).toBe(true);
+    expect(script.content).toContain('[0:v]ass=filename=/data/p1/work/captions.ass[vout]');
+    expect(script.content).toContain(
       'loudnorm=I=-14:TP=-1.5:LRA=11:measured_I=-23.54:measured_TP=-7.86:measured_LRA=5.30:measured_thresh=-34.02:offset=0.44:linear=true',
     );
     // loudnorm resamples to 192 kHz internally; the chain must come back to 48 kHz
-    expect(script).toMatch(/loudnorm=[^,]*,aresample=48000/);
+    expect(script.content).toMatch(/loudnorm=[^,]*,aresample=48000/);
+  });
+
+  it('final() is pure: each call carries its own measured values', () => {
+    const plan = buildRenderPlan(input({ decision: decision([{ start: 0, end: 2 }], [loud]) }));
+    const measuredB: LoudnormMeasured = { ...measured, input_i: '-30.10', target_offset: '-0.20' };
+    const a1 = plan.final(measured);
+    const b = plan.final(measuredB);
+    const a2 = plan.final(measured);
+    expect(a1.script.content).toContain('measured_I=-23.54:');
+    expect(a1.script.content).toContain('offset=0.44:');
+    expect(b.script.content).toContain('measured_I=-30.10:');
+    expect(b.script.content).toContain('offset=-0.20:');
+    expect(b.script.content).not.toContain('-23.54');
+    expect(a2).toEqual(a1);
+    expect(a1.script.content).not.toContain('-30.10');
+    expect(plan).not.toHaveProperty('filterScripts');
   });
 
   it('appends fontsdir to the ass filter when set', () => {
-    const plan = buildRenderPlan(
-      input({ assPath: '/w/c.ass', fontsDir: '/opt/fonts dir' }),
+    const plan = buildRenderPlan(input({ assPath: '/w/c.ass', fontsDir: '/opt/fonts dir' }));
+    expect(plan.final().script.content).toContain('ass=filename=/w/c.ass:fontsdir=/opt/fonts dir[vout]');
+  });
+
+  it("escapes a fontsdir containing ':' and \"'\" (literal expectation)", () => {
+    const plan = buildRenderPlan(input({ assPath: '/w/c.ass', fontsDir: "/opt/it's:fonts" }));
+    // level 1: ' -> \'  : -> \:   then level 2: \ -> \\  ' -> \'
+    expect(plan.final().script.content).toContain(
+      "[0:v]ass=filename=/w/c.ass:fontsdir=/opt/it\\\\\\'s\\\\:fonts[vout]",
     );
-    const script = finalScript(plan, plan.finalArgs());
-    expect(script).toContain('ass=filename=/w/c.ass:fontsdir=/opt/fonts dir[vout]');
   });
 
   it('escapes an assPath containing spaces and colons', () => {
     const plan = buildRenderPlan(input({ assPath: '/data/my proj/C:caps.ass' }));
-    const script = finalScript(plan, plan.finalArgs());
-    expect(script).toContain(`ass=filename=${escapeFilterPath('/data/my proj/C:caps.ass')}[vout]`);
-    expect(script).toContain('C\\\\:caps.ass');
+    const { content } = plan.final().script;
+    expect(content).toContain(`ass=filename=${escapeFilterPath('/data/my proj/C:caps.ass')}[vout]`);
+    expect(content).toContain('C\\\\:caps.ass');
   });
 
-  it('uses measured values from the input when finalArgs gets none', () => {
+  it('uses measured values from the input when final() gets none', () => {
     const plan = buildRenderPlan(input({ loudnorm: { measured, effect: loud } }));
-    const script = finalScript(plan, plan.finalArgs());
-    expect(script).toContain('measured_I=-23.54');
+    expect(plan.final().script.content).toContain('measured_I=-23.54');
   });
 
-  it('export with loudnorm but no measured values: finalArgs throws instead of skipping loudness', () => {
+  it('export with loudnorm but no measured values: final() throws instead of skipping loudness', () => {
     const plan = buildRenderPlan(input({ decision: decision([{ start: 0, end: 2 }], [loud]) }));
-    expect(() => plan.finalArgs()).toThrow(/measure/i);
+    expect(() => plan.final()).toThrow(/measure/i);
   });
 
-  it('skips loudnorm when the measured loudness is not finite (silent audio)', () => {
+  it.each([
+    ['non-finite input_i (silent audio)', { input_i: '-inf', input_tp: '-inf' }],
+    ['input_i below -99', { input_i: '-120.00' }],
+    ['input_i above 0', { input_i: '1.00' }],
+    ['input_thresh below -99', { input_thresh: '-100.00' }],
+    ['input_thresh above 0', { input_thresh: '0.50' }],
+    ['target_offset outside [-99, 99]', { target_offset: '120.00' }],
+    ['unparsable value', { input_lra: 'nan' }],
+  ])('skips loudnorm and reports it when measured values are unusable: %s', (_label, over) => {
     const plan = buildRenderPlan(input({ decision: decision([{ start: 0, end: 2 }], [loud]) }));
-    const script = finalScript(plan, plan.finalArgs({ ...measured, input_i: '-inf', input_tp: '-inf' }));
-    expect(script).not.toContain('loudnorm');
+    const r = plan.final({ ...measured, ...over });
+    expect(r.loudnormApplied).toBe(false);
+    expect(r.script.content).not.toContain('loudnorm');
+    expect(r.script.content).toContain('[0:a]anull,aformat=');
+  });
+
+  it('accepts boundary values (input_i -99 and 0, offset 99)', () => {
+    const plan = buildRenderPlan(input({ decision: decision([{ start: 0, end: 2 }], [loud]) }));
+    expect(plan.final({ ...measured, input_i: '-99.00', target_offset: '99.00' }).loudnormApplied).toBe(true);
+    expect(plan.final({ ...measured, input_i: '0.00', input_thresh: '0.00' }).loudnormApplied).toBe(true);
   });
 
   it('preview with a loudnorm effect has no measure pass and no loudnorm', () => {
     const plan = buildRenderPlan(input({ mode: 'preview', decision: decision([{ start: 0, end: 2 }], [loud]) }));
     expect(plan.measureArgs).toBeUndefined();
-    expect(finalScript(plan, plan.finalArgs())).not.toContain('loudnorm');
+    const r = plan.final();
+    expect(r.loudnormApplied).toBe(false);
+    expect(r.script.content).not.toContain('loudnorm');
   });
 
   it('measure pass runs loudnorm pass 1 on joined.mkv with json output', () => {

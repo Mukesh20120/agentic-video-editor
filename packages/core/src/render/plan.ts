@@ -43,12 +43,21 @@ export interface RenderPlan {
   measureArgs?: string[];
   /**
    * Captions + loudnorm + final encode to `outputPath + '.tmp.mp4'` (caller renames).
-   * Also (re)computes the final filter script in `filterScripts`: call this
-   * BEFORE writing filterScripts.
+   * Pure: returns the args and the filter script the caller must write at
+   * `script.path` before running `args`. `measured` overrides `input.loudnorm.measured`.
    */
-  finalArgs(measured?: LoudnormMeasured): string[];
-  /** path -> content the caller writes before running finalArgs. */
-  filterScripts: Record<string, string>;
+  final(measured?: LoudnormMeasured): FinalPass;
+}
+
+export interface FinalPass {
+  args: string[];
+  script: { path: string; content: string };
+  /**
+   * False when no loudnorm was wanted (preview / no effect) or the measured
+   * values were unusable (non-finite or outside loudnorm's accepted ranges,
+   * e.g. silent audio) and loudness normalisation was skipped.
+   */
+  loudnormApplied: boolean;
 }
 
 export class NothingToRenderError extends Error {
@@ -113,6 +122,21 @@ function num(n: number): string {
   return String(n);
 }
 
+/** Range-checked like ffmpeg's loudnorm options; silent audio measures -inf. */
+function loudnormUsable(m: LoudnormMeasured): boolean {
+  const inRange = (v: string, lo: number, hi: number) => {
+    const x = Number(v);
+    return Number.isFinite(x) && x >= lo && x <= hi;
+  };
+  return (
+    inRange(m.input_i, -99, 0) &&
+    inRange(m.input_tp, -99, 99) &&
+    inRange(m.input_lra, 0, 99) &&
+    inRange(m.input_thresh, -99, 0) &&
+    inRange(m.target_offset, -99, 99)
+  );
+}
+
 function ffconcatQuote(p: string): string {
   return `'${p.replace(/'/g, "'\\''")}'`;
 }
@@ -130,10 +154,15 @@ export function buildRenderPlan(input: RenderInput): RenderPlan {
 
   // 1. Snap to frames and build one encode per non-empty segment.
   const segments: RenderPlan['segments'] = [];
+  // Never ask for frames past the input's last frame: -frames:v would then
+  // under-deliver video while apad keeps the audio full length (drift).
+  const lastFrame = Math.floor(probe.durationSec * fps + 1e-6);
   for (const seg of decision.keptSegments) {
-    const n = Math.round((seg.end - seg.start) * fps);
-    if (n <= 0) continue;
+    // Snap each edge independently (each drifts <= half a frame).
     const startFrame = Math.round(seg.start * fps);
+    const endFrame = Math.min(Math.round(Math.min(seg.end, probe.durationSec) * fps), lastFrame);
+    const n = endFrame - startFrame;
+    if (n <= 0) continue;
     const start = startFrame / fps;
     const dur = n / fps;
     const samples = Math.round(dur * AUDIO_RATE);
@@ -206,37 +235,36 @@ export function buildRenderPlan(input: RenderInput): RenderPlan {
 
   // 4. Final pass.
   const scriptPath = `${workDir}/final.filter`;
-  const filterScripts: Record<string, string> = {};
 
   const videoChain = input.assPath
     ? `ass=filename=${escapeFilterPath(input.assPath)}` +
       (input.fontsDir ? `:fontsdir=${escapeFilterPath(input.fontsDir)}` : '')
     : 'null';
 
-  function buildScript(measured: LoudnormMeasured | undefined): string {
+  function buildScript(measured: LoudnormMeasured | undefined): { content: string; loudnormApplied: boolean } {
     let audioChain = 'anull';
+    let loudnormApplied = false;
     if (wantLoudnorm) {
       if (!measured) {
         throw new Error('loudnorm: measured values are required for the final export pass (run measureArgs first)');
       }
-      const values = [measured.input_i, measured.input_tp, measured.input_lra, measured.input_thresh, measured.target_offset];
-      // Silent audio measures -inf; loudnorm rejects that and there is nothing to normalize anyway.
-      if (values.every((v) => Number.isFinite(Number(v)))) {
+      if (loudnormUsable(measured)) {
+        loudnormApplied = true;
         audioChain =
           `loudnorm=${target}:measured_I=${measured.input_i}:measured_TP=${measured.input_tp}` +
           `:measured_LRA=${measured.input_lra}:measured_thresh=${measured.input_thresh}` +
           `:offset=${measured.target_offset}:linear=true,aresample=${AUDIO_RATE}`;
       }
     }
-    return (
+    const content =
       `[0:v]${videoChain}[vout];\n` +
-      `[0:a]${audioChain},aformat=sample_rates=${AUDIO_RATE}:channel_layouts=stereo[aout]\n`
-    );
+      `[0:a]${audioChain},aformat=sample_rates=${AUDIO_RATE}:channel_layouts=stereo[aout]\n`;
+    return { content, loudnormApplied };
   }
 
-  const finalArgs = (measured?: LoudnormMeasured): string[] => {
-    filterScripts[scriptPath] = buildScript(measured ?? input.loudnorm?.measured);
-    return [
+  const final = (measured?: LoudnormMeasured): FinalPass => {
+    const { content, loudnormApplied } = buildScript(measured ?? input.loudnorm?.measured);
+    const args = [
       ...COMMON,
       '-i', joinedPath,
       '-filter_complex_script', scriptPath,
@@ -255,10 +283,8 @@ export function buildRenderPlan(input: RenderInput): RenderPlan {
       '-f', 'mp4',
       `${input.outputPath}.tmp.mp4`,
     ];
+    return { args, script: { path: scriptPath, content }, loudnormApplied };
   };
 
-  // Pre-populate the script when it is already computable.
-  if (!wantLoudnorm || input.loudnorm) filterScripts[scriptPath] = buildScript(input.loudnorm?.measured);
-
-  return { segments, concatListPath, concatList, joinArgs, measureArgs, finalArgs, filterScripts };
+  return { segments, concatListPath, concatList, joinArgs, measureArgs, final };
 }
