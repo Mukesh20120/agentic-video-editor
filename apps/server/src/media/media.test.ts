@@ -49,6 +49,14 @@ describe('probe', () => {
     await expect(probe(f)).rejects.toThrow(InvalidMediaError);
     await expect(probe(f)).rejects.toThrow('No audio track found');
   }, T);
+  it('rethrows a missing ffprobe binary instead of calling it invalid media', async () => {
+    process.env.FFPROBE_BIN = '/nonexistent/ffprobe';
+    try {
+      const err = await probe(path.join(dir, 'x.mp4')).catch((e) => e);
+      expect(err).not.toBeInstanceOf(InvalidMediaError);
+      expect(err.code).toBe('ENOENT');
+    } finally { delete process.env.FFPROBE_BIN; }
+  });
   it('rejects a text file', async () => {
     const f = path.join(dir, 'a.txt');
     await fs.writeFile(f, 'hello');
@@ -93,6 +101,36 @@ describe('ingest', () => {
     expect(pcts.at(-1)).toBe(100);
     expect(Math.max(...pcts)).toBeLessThanOrEqual(100);
   }, T);
+  it('downscales 1280x720 to 540p and keeps even dims for odd sources', async () => {
+    for (const [size, h, evenW] of [['1280x720', 540, 960], ['322x242', 242, 322]] as const) {
+      const pd = path.join(dir, `p-${size}`);
+      await fs.mkdir(pd);
+      const up = path.join(dir, `u-${size}.mp4`);
+      await makeClip(up, [{ tone: 1, silence: 0 }], { size });
+      await ingest(up, pd, () => {}, new AbortController().signal);
+      const px = ffprobeJson(path.join(pd, 'proxy.mp4')).streams.find((s: { codec_type: string }) => s.codec_type === 'video');
+      expect(px.height).toBe(h);
+      expect(px.width).toBe(evenW);
+    }
+    // odd source dims: libx264 yuv420p cannot encode them directly; the working copy rounds down to even
+    const pd = path.join(dir, 'p-odd');
+    await fs.mkdir(pd);
+    const up = path.join(dir, 'u-odd.mp4');
+    spawnSync('ffmpeg', ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'testsrc=size=322x242:rate=30:duration=1', '-f', 'lavfi', '-i', 'sine=d=1', '-vf', 'crop=321:241', '-c:v', 'libx264', '-pix_fmt', 'yuv444p', '-c:a', 'aac', up]);
+    await ingest(up, pd, () => {}, new AbortController().signal);
+    const v = ffprobeJson(path.join(pd, 'source.mp4')).streams.find((s: { codec_type: string }) => s.codec_type === 'video');
+    expect(v.width % 2).toBe(0);
+    expect(v.height % 2).toBe(0);
+  }, 60_000);
+  it('abort mid-ingest leaves only the original', async () => {
+    const up = path.join(dir, 'big.mp4');
+    await makeClip(up, [{ tone: 6, silence: 0 }], { size: '1280x720' });
+    const pd = path.join(dir, 'pa');
+    await fs.mkdir(pd);
+    const ac = new AbortController();
+    await expect(ingest(up, pd, () => ac.abort(), ac.signal)).rejects.toMatchObject({ name: 'AbortError' });
+    expect(await fs.readdir(pd)).toEqual(['original.mp4']);
+  }, T);
   it('fails early on non-media and keeps original', async () => {
     const up = path.join(dir, 'x.txt');
     await fs.writeFile(up, 'nope');
@@ -114,8 +152,9 @@ describe('runFfmpeg', () => {
     ac.abort();
     await expect(p).rejects.toMatchObject({ name: 'AbortError' });
     expect(Date.now() - t0).toBeLessThan(1000);
-    await fs.rm(`${out}.tmp.mp4`, { force: true });
-    expect((await fs.readdir(dir)).filter((f) => f.endsWith('.mp4'))).toEqual([]);
+    const mp4s = (await fs.readdir(dir)).filter((f) => f.endsWith('.mp4'));
+    expect(mp4s.filter((f) => !f.endsWith('.tmp.mp4'))).toEqual([]);
+    expect(mp4s).toEqual(['out.mp4.tmp.mp4']);
   }, T);
   it('rejects with FfmpegError carrying the stderr tail', async () => {
     const err = await runFfmpeg(['-i', path.join(dir, 'missing.mp4'), '-f', 'null', '-'], { signal: new AbortController().signal }).catch((e) => e);

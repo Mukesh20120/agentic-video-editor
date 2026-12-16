@@ -22,7 +22,8 @@ function runFfprobe(path: string): Promise<ProbeJson> {
   return new Promise((resolve, reject) => {
     execFile(ffprobeBin(), ['-v', 'error', '-print_format', 'json', '-show_streams', '-show_format', path],
       { maxBuffer: 16 * 1024 * 1024 }, (err, stdout) => {
-        if (err) return reject(new InvalidMediaError('No video stream found'));
+        // Non-zero exit means ffprobe could not parse the file; spawn errors (ENOENT...) are not user input problems.
+        if (err) return reject(typeof err.code === 'number' ? new InvalidMediaError('No video stream found') : err);
         try { resolve(JSON.parse(stdout) as ProbeJson); } catch { reject(new InvalidMediaError('No video stream found')); }
       });
   });
@@ -35,6 +36,7 @@ export async function probe(path: string): Promise<ProbeInfo> {
   if (!v) throw new InvalidMediaError('No video stream found');
   if (!streams.some((s) => s.codec_type === 'audio')) throw new InvalidMediaError('No audio track found');
   const fps = rate(v.avg_frame_rate) || rate(v.r_frame_rate);
+  if (!(fps > 0)) throw new InvalidMediaError('No video stream found');
   const durationSec = Number(j.format?.duration ?? v.duration);
   return { durationSec: Number.isFinite(durationSec) ? durationSec : 0, fps, width: v.width ?? 0, height: v.height ?? 0, hasAudio: true };
 }

@@ -20,8 +20,10 @@ export async function ingest(
   const ext = path.extname(uploadPath).slice(1).toLowerCase() || 'mp4';
   const original = path.join(dir, `original.${ext}`);
   await moveFile(uploadPath, original);
+  signal.throwIfAborted();
   const info = await probe(original);
   const nAudio = await countAudioStreams(original);
+  signal.throwIfAborted();
 
   const source = path.join(dir, 'source.mp4');
   const proxy = path.join(dir, 'proxy.mp4');
@@ -33,11 +35,13 @@ export async function ingest(
       : ['-map', '0:v:0', '-map', '0:a:0'];
     await runFfmpeg([
       '-y', '-i', original, ...audioArgs,
+      '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2',
       '-vsync', 'cfr', '-r', String(Math.round(info.fps)),
       '-c:v', 'libx264', '-crf', '16', '-preset', 'veryfast', '-pix_fmt', 'yuv420p',
       '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', '-ac', '2',
       '-movflags', '+faststart', '-f', 'mp4', srcTmp,
     ], { signal, durationSec: info.durationSec, onProgress: (p) => onProgress(p * 0.7) });
+    signal.throwIfAborted();
     await fs.rename(srcTmp, source);
 
     const srcInfo = await probe(source);
@@ -48,10 +52,12 @@ export async function ingest(
       '-c:a', 'aac', '-b:a', '128k',
       '-movflags', '+faststart', '-f', 'mp4', proxyTmp,
     ], { signal, durationSec: srcInfo.durationSec, onProgress: (p) => onProgress(70 + p * 0.3) });
+    signal.throwIfAborted();
     await fs.rename(proxyTmp, proxy);
     onProgress(100);
     return srcInfo;
   } catch (e) {
+    await fs.rm(source, { force: true }).catch(() => {});
     await Promise.all([srcTmp, proxyTmp].map((f) => fs.rm(f, { force: true })));
     throw e;
   }

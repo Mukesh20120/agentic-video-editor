@@ -1,12 +1,13 @@
 import { spawn } from 'node:child_process';
+import { ffmpegBin } from '../src/media/ffmpeg';
 
 export interface ClipSegment { tone: number; silence: number }
-export interface MakeClipOpts { audio?: boolean; audioStreams?: number }
+export interface MakeClipOpts { audio?: boolean; audioStreams?: number; size?: string }
 
 /** Generates a 320x240 @30fps test clip: tone/silence segments are concatenated per audio stream. */
 export async function makeClip(path: string, pattern: ClipSegment[], opts: MakeClipOpts = {}): Promise<void> {
   const total = pattern.reduce((s, p) => s + p.tone + p.silence, 0);
-  const args = ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', `testsrc=size=320x240:rate=30:duration=${total}`];
+  const args = ['-y', '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', `testsrc=size=${opts.size ?? '320x240'}:rate=30:duration=${total}`];
   const nAudio = opts.audio === false ? 0 : opts.audioStreams ?? 1;
   const parts: string[] = [];
   for (const p of pattern) {
@@ -30,7 +31,7 @@ export async function makeClip(path: string, pattern: ClipSegment[], opts: MakeC
   if (nAudio > 0) args.push('-c:a', 'aac', '-ar', '48000');
   args.push('-f', 'mp4', path);
   await new Promise<void>((resolve, reject) => {
-    const p = spawn('ffmpeg', args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    const p = spawn(ffmpegBin(), args, { stdio: ['ignore', 'ignore', 'pipe'] });
     let err = '';
     p.stderr.on('data', (d) => (err += d));
     p.on('error', reject);

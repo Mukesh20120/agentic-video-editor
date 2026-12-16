@@ -32,8 +32,10 @@ export function runFfmpeg(args: string[], opts: RunOpts): Promise<{ stderr: stri
     signal.addEventListener('abort', onAbort, { once: true });
     const done = () => signal.removeEventListener('abort', onAbort);
 
-    child.stdout.on('data', (d: Buffer) => {
-      outBuf += d.toString();
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (d: string) => {
+      outBuf += d;
       const lines = outBuf.split('\n');
       outBuf = lines.pop() ?? '';
       for (const line of lines) {
@@ -43,8 +45,8 @@ export function runFfmpeg(args: string[], opts: RunOpts): Promise<{ stderr: stri
         }
       }
     });
-    child.stderr.on('data', (d: Buffer) => {
-      stderr += d.toString();
+    child.stderr.on('data', (d: string) => {
+      stderr += d;
       if (stderr.length > MAX_STDERR) stderr = stderr.slice(stderr.length - MAX_STDERR);
     });
     child.on('error', (e) => { done(); reject(e); });
