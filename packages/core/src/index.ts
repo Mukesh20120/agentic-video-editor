@@ -7,3 +7,4 @@ export * from './words';
 export * from './operations/index';
 export * from './render/captions';
 export * from './render/plan';
+export * from './history';
