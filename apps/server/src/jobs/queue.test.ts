@@ -102,6 +102,18 @@ describe('JobQueue', () => {
     expect(queue.cancel(a.id)).toBe(false);
   });
 
+  it('a cancelled job whose handler ignores the abort and resolves is still cancelled', async () => {
+    let started = false;
+    queue.register('analysis', async () => { started = true; await tick(30); });
+    const a = queue.enqueue(projectId, 'analysis', 'A', null);
+    await until(() => started);
+    expect(queue.activeJobs(projectId).map((j) => j.id)).toEqual([a.id]);
+    queue.cancel(a.id);
+    await queue.onIdle();
+    expect((await queue.list(projectId))[0]?.status).toBe('cancelled');
+    expect(queue.activeJobs(projectId)).toEqual([]);
+  });
+
   it('Review Focus 5: recover marks running (and queued) records interrupted; resume runs them again', async () => {
     const base = { projectId, label: 'L', progress: 40, createdAt: '2026-01-01T00:00:00.000Z' };
     const records: JobRecord[] = [

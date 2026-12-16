@@ -108,6 +108,13 @@ export class JobQueue {
     return structuredClone(this.records.get(projectId) ?? []);
   }
 
+  /** Queued or running jobs of this process for a project (oldest first), optionally filtered. */
+  activeJobs(projectId: string, filter: (job: JobRecord) => boolean = () => true): JobRecord[] {
+    return (this.records.get(projectId) ?? [])
+      .filter((j) => ACTIVE.includes(j.status) && this.isLive(j) && filter(j))
+      .map((j) => structuredClone(j));
+  }
+
   get(jobId: string): JobRecord | undefined {
     const j = this.byId.get(jobId);
     return j && structuredClone(j);
@@ -210,8 +217,12 @@ export class JobQueue {
       const handler = this.handlers.get(job.type);
       if (!handler) throw new Error(`No handler registered for job type '${job.type}'`);
       await handler(structuredClone(job), ctx);
-      job.status = 'done';
-      job.progress = 100;
+      if (controller.signal.aborted) {
+        job.status = 'cancelled';
+      } else {
+        job.status = 'done';
+        job.progress = 100;
+      }
     } catch (e) {
       if (controller.signal.aborted) {
         job.status = 'cancelled';

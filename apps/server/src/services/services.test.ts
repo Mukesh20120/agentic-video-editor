@@ -227,13 +227,80 @@ describe('OperationService', () => {
     expect(undone?.operations[0]).toMatchObject({ params: { tag: 'a', strength: 'low' }, status: 'done' });
   });
 
-  it('remove deletes the instance; a queued job for it finishes quietly', async () => {
+  it('remove deletes the instance and cancels its queued job', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    queue.register('preview', () => gate); // keeps the worker busy so the op job stays queued
+    queue.enqueue(projectId, 'preview', 'busy', null);
     const inst = await ops.add(projectId, 'det-op');
     await ops.remove(projectId, inst.id);
+    release();
     await queue.onIdle();
     expect((await project()).operations).toEqual([]);
-    expect((await queue.list(projectId))[0]?.status).toBe('done');
+    expect((await queue.list(projectId)).map((j) => [j.type, j.status])).toEqual([['preview', 'done'], ['operation', 'cancelled']]);
     await expect(ops.remove(projectId, inst.id)).rejects.toBeInstanceOf(OperationNotFoundError);
+  });
+
+  it('runJob finishes quietly when the op was deleted before the job ran', async () => {
+    const inst = await ops.add(projectId, 'det-op');
+    await queue.onIdle();
+    await ops.remove(projectId, inst.id);
+    const job = (await queue.list(projectId))[0]!;
+    await expect(ops.runJob(job)).resolves.toBeUndefined();
+  });
+
+  it('a stale failing job (params changed while it ran) finishes quietly; the newer job wins', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    let first = true;
+    ai = new FakeAiClient(async () => {
+      if (first) { first = false; await gate; throw new Error('401 invalid token'); }
+      return { cut: 7 };
+    });
+    const registry = new OperationRegistry();
+    registry.register(aiOp);
+    const q2 = new JobQueue(repo, bus);
+    const svc = new OperationService(repo, registry, new AnalysisService(repo, [fakeAudio], fakeTranscriber), ai, q2, bus);
+    const inst = await svc.add(projectId, 'ai-op', { tag: 'a' });
+    const end = Date.now() + 2000;
+    while (ai.calls.length === 0 && Date.now() < end) await new Promise((r) => setTimeout(r, 2));
+    await svc.update(projectId, inst.id, { params: { tag: 'b' } });
+    release();
+    await q2.onIdle();
+    const jobs = await q2.list(projectId);
+    expect(jobs.map((j) => j.status)).toEqual(['done', 'done']);
+    expect(await opById(inst.id)).toMatchObject({ status: 'done', params: { tag: 'b' } });
+    expect((await opById(inst.id))?.result?.removals?.[0]).toMatchObject({ id: 'r-b', start: 7 });
+  });
+
+  it('enqueuePending does not duplicate jobs for ops that already have one', async () => {
+    const inst = await ops.add(projectId, 'det-op');
+    expect(await ops.enqueuePending(projectId)).toEqual([]);
+    await queue.onIdle();
+    expect((await queue.list(projectId)).filter((j) => (j.payload as { operationId: string }).operationId === inst.id)).toHaveLength(1);
+  });
+
+  it('crash recovery: an op left running in project.json ends done after queue.recover() + ops.recover()', async () => {
+    const opId = 'op-crashed';
+    const p = await project();
+    await repo.save({ ...p, operations: [{
+      id: opId, type: 'det-op', params: {}, enabled: true, order: 0,
+      overrides: { restoredRemovalIds: [] }, status: 'running', error: 'old',
+    }] });
+    await fs.writeFile(path.join(repo.dirOf(projectId), 'jobs.json'), JSON.stringify([{
+      id: 'j-old', projectId, type: 'operation', label: 'Deterministic', status: 'running', progress: 10,
+      payload: { operationId: opId }, createdAt: '2026-01-01T00:00:00.000Z',
+    }]));
+    await queue.recover();
+    await ops.recover();
+    await ops.recover(); // idempotent: no second job
+    await queue.onIdle();
+    const op = await opById(opId);
+    expect(op?.status).toBe('done');
+    expect(op?.error).toBeUndefined();
+    expect(op?.result?.removals?.[0]?.id).toBe('d0');
+    const jobs = (await queue.list(projectId)).filter((j) => (j.payload as { operationId: string }).operationId === opId);
+    expect(jobs.map((j) => [j.id === 'j-old', j.status])).toEqual([[true, 'interrupted'], [false, 'done']]);
   });
 
   it('analysis(k) outside requires throws and fails the operation', async () => {

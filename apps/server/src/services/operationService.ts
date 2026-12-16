@@ -138,11 +138,13 @@ export class OperationService {
     });
   }
 
+  /** Removes the instance and cancels its queued job (a running one finishes quietly). */
   async remove(projectId: string, opId: string): Promise<void> {
     await ProjectLocks.run(projectId, async () => {
       const p = await this.load(projectId);
       if (!p.operations.some((o) => o.id === opId)) throw new OperationNotFoundError(opId);
       await this.commitUserEdit({ ...p, operations: p.operations.filter((o) => o.id !== opId) });
+      for (const j of this.jobsFor(projectId, opId)) if (j.status === 'queued') this.queue.cancel(j.id);
     });
   }
 
@@ -161,17 +163,43 @@ export class OperationService {
     });
   }
 
-  /** Enqueues a job for every `pending` operation (call after undo/redo, which can leave ops pending). */
+  /**
+   * Enqueues a job for every `pending` operation that has no queued/running job yet
+   * (call after undo/redo, which can leave ops pending).
+   */
   async enqueuePending(projectId: string): Promise<JobRecord[]> {
     const p = await this.load(projectId);
-    return p.operations.filter((o) => o.status === 'pending')
+    return p.operations
+      .filter((o) => o.status === 'pending' && this.jobsFor(projectId, o.id).length === 0)
       .map((o) => this.enqueue(projectId, this.registry.get(o.type), o.id));
+  }
+
+  /**
+   * Startup reconciliation (call after `queue.recover()`): ops left 'running' in project.json by a crash
+   * go back to 'pending' (params kept, error cleared), then every pending op is enqueued.
+   */
+  async recover(): Promise<void> {
+    for (const { id } of await this.repo.list()) {
+      await ProjectLocks.run(id, async () => {
+        const p = await this.repo.get(id);
+        if (!p || !p.operations.some((o) => o.status === 'running')) return;
+        const operations = p.operations.map((o): OperationInstance => {
+          if (o.status !== 'running') return o;
+          const next: OperationInstance = { ...o, status: 'pending' };
+          delete next.error;
+          return next;
+        });
+        await this.repo.save({ ...p, operations });
+        this.publishProject(id);
+      });
+      await this.enqueuePending(id);
+    }
   }
 
   /**
    * Job handler for 'operation' jobs (payload {operationId}). Failure handling: the error is recorded
    * on the operation (status 'failed', error = message; 'Cancelled' when aborted) and then rethrown so
-   * the job record is marked failed/cancelled too. Deleted operations/projects finish quietly.
+   * the job record is marked failed/cancelled too. Deleted operations/projects and stale jobs (params changed meanwhile) finish quietly.
    */
   async runJob(job: JobRecord, ctx?: JobContext): Promise<void> {
     const { operationId } = (job.payload ?? {}) as Partial<OperationJobPayload>;
@@ -216,10 +244,18 @@ export class OperationService {
       await this.repo.putResult(projectId, key, delta);
       await this.finish(projectId, operationId, inst.params, { status: 'done', result: delta, resultKey: key });
     } catch (e) {
-      const outcome = await this.finish(projectId, operationId, inst.params, {
-        status: 'failed', error: signal.aborted ? 'Cancelled' : errMessage(e),
-      });
-      if (outcome === 'missing') return;
+      let outcome: Outcome;
+      try {
+        outcome = await this.finish(projectId, operationId, inst.params, {
+          status: 'failed', error: signal.aborted ? 'Cancelled' : errMessage(e),
+        });
+      } catch (finishErr) {
+        // Keep the original failure as the job error; attach the bookkeeping failure as its cause.
+        if (e instanceof Error && e.cause === undefined) e.cause = finishErr;
+        throw e;
+      }
+      // Deleted op, or params changed meanwhile (a newer job owns the op): nothing to report.
+      if (outcome !== 'ok') return;
       throw e;
     }
   }
@@ -239,6 +275,11 @@ export class OperationService {
 
   private enqueue(projectId: string, op: Operation<any>, operationId: string): JobRecord {
     return this.queue.enqueue(projectId, 'operation', op.label, { operationId } satisfies OperationJobPayload);
+  }
+
+  private jobsFor(projectId: string, opId: string): JobRecord[] {
+    return this.queue.activeJobs(projectId, (j) => j.type === 'operation'
+      && (j.payload as Partial<OperationJobPayload> | null)?.operationId === opId);
   }
 
   private publishProject(projectId: string): void {
