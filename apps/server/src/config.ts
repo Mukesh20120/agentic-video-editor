@@ -10,10 +10,16 @@ export interface Config {
   whisper: { binPath: string; modelsDir: string };
 }
 
+/** PORT override (default 3001), e.g. when 3001 is taken on this machine. */
+function parsePort(v: string | undefined): number | undefined {
+  const n = Number(v);
+  return v && Number.isInteger(n) && n > 0 && n < 65536 ? n : undefined;
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
     dataDir: path.resolve(process.cwd(), env.DATA_DIR ?? './data'),
-    port: 3001,
+    port: parsePort(env.PORT) ?? 3001,
     host: '127.0.0.1',
     whisper: {
       binPath: env.WHISPER_BIN ?? path.join(repoRoot, 'vendor/whisper.cpp/build/bin/whisper-cli'),

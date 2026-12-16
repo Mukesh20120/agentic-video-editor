@@ -9,7 +9,7 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "dev": "echo 'dev: placeholder, filled in by a later task'",
+    "dev": "tsx watch apps/server/src/main.ts",
     "setup:whisper": "bash scripts/setup-whisper.sh"
   },
   "devDependencies": {

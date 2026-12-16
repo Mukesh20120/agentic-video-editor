@@ -29,4 +29,9 @@ export class EventBus {
       if (s.size === 0) this.subs.delete(projectId);
     };
   }
+
+  /** Number of live subscribers for a project (diagnostics / tests). */
+  subscriberCount(projectId: string): number {
+    return this.subs.get(projectId)?.size ?? 0;
+  }
 }
