@@ -29,6 +29,7 @@ export function ProjectsPage() {
   const navigate = useNavigate();
   const [projects, setProjects] = useState<ProjectSummary[] | null>(null);
   const [listError, setListError] = useState<string | null>(null);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [footage, setFootage] = useState<FootageType>('camera');
   const [file, setFile] = useState<File | null>(null);
@@ -116,10 +117,13 @@ export function ProjectsPage() {
 
   async function onDelete(p: ProjectSummary) {
     if (!window.confirm(`Delete "${p.name}"? This cannot be undone.`)) return;
+    setDeleteError(null);
     try {
       await api.deleteProject(p.id);
     } catch (e) {
-      setListError(e instanceof Error ? e.message : String(e));
+      // Separate state: refresh() clears listError and must not hide this.
+      setDeleteError(e instanceof Error ? e.message : String(e));
+      return;
     }
     void refresh();
   }
@@ -168,6 +172,7 @@ export function ProjectsPage() {
       <section>
         <h2>Your projects</h2>
         {listError && <p className="error" role="alert">{listError}</p>}
+        {deleteError && <p className="error" role="alert">{deleteError}</p>}
         {projects === null && !listError && <p className="muted">Loading…</p>}
         {projects?.length === 0 && <p className="muted">No projects yet. Upload a recording above.</p>}
         {projects && projects.length > 0 && (
