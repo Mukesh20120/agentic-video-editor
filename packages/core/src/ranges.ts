@@ -26,7 +26,7 @@ export function clampRange(r: TimeRange, min: number, max: number): TimeRange | 
 export function subtractRanges(base: TimeRange, cut: TimeRange[]): TimeRange[] {
   const out: TimeRange[] = [];
   let cursor = base.start;
-  for (const c of mergeRanges(cut)) {
+  for (const c of mergeRanges(cut.filter((c) => c.end > c.start))) {
     if (c.end <= cursor) continue;
     if (c.start >= base.end) break;
     if (c.start > cursor) out.push({ start: cursor, end: c.start });

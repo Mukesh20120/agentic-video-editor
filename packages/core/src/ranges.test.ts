@@ -39,6 +39,24 @@ describe('subtractRanges', () => {
   it('handles unsorted overlapping cuts', () => {
     expect(subtractRanges(r(0, 10), [r(5, 7), r(2, 3), r(6, 8)])).toEqual([r(0, 2), r(3, 5), r(8, 10)]);
   });
+  it('ignores zero-length cuts', () => {
+    expect(subtractRanges(r(0, 10), [r(5, 5)])).toEqual([r(0, 10)]);
+  });
+  it('ignores inverted cuts', () => {
+    expect(subtractRanges(r(0, 10), [r(6, 4)])).toEqual([r(0, 10)]);
+  });
+  it('ignores cuts entirely before the base', () => {
+    expect(subtractRanges(r(5, 10), [r(1, 3)])).toEqual([r(5, 10)]);
+  });
+  it('ignores cuts entirely after the base', () => {
+    expect(subtractRanges(r(0, 5), [r(6, 8)])).toEqual([r(0, 5)]);
+  });
+  it('handles a cut starting before the base start', () => {
+    expect(subtractRanges(r(5, 10), [r(3, 7)])).toEqual([r(7, 10)]);
+  });
+  it('treats touching cuts as one hole', () => {
+    expect(subtractRanges(r(0, 10), [r(2, 3), r(3, 4)])).toEqual([r(0, 2), r(4, 10)]);
+  });
 });
 
 describe('clampRange', () => {
