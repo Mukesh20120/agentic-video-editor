@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { OperationInstance, Project } from '@ave/core';
-import { ProjectRepository } from './projectRepo';
+import { InvalidProjectIdError, ProjectRepository } from './projectRepo';
 import { writeFileAtomic } from './atomic';
 
 let dir: string;
@@ -120,5 +120,36 @@ describe('ProjectRepository', () => {
     expect(v1.silences).toMatch(/^[0-9a-f]{12}$/);
     await repo.writeAnalysis(project.id, 'silences', [{ start: 3, end: 4 }]);
     expect((await repo.analysisVersions(project.id)).silences).not.toBe(v1.silences);
+  });
+
+  it('rejects unsafe ids: get undefined, delete/undo/redo throw, nothing removed', async () => {
+    const { project } = await repo.create(meta);
+    await fs.writeFile(path.join(dir, 'sentinel'), 'x');
+    for (const bad of ['../x', '..', '', '.', 'a/b']) {
+      expect(await repo.get(bad)).toBeUndefined();
+      await expect(repo.delete(bad)).rejects.toBeInstanceOf(InvalidProjectIdError);
+      await expect(repo.undo(bad)).rejects.toBeInstanceOf(InvalidProjectIdError);
+      await expect(repo.redo(bad)).rejects.toBeInstanceOf(InvalidProjectIdError);
+      await expect(repo.historyState(bad)).rejects.toBeInstanceOf(InvalidProjectIdError);
+    }
+    expect(await fs.readFile(path.join(dir, 'sentinel'), 'utf8')).toBe('x');
+    expect(await repo.get(project.id)).toEqual(project);
+  });
+
+  it('resultCache skips files with undecodable names', async () => {
+    const { project } = await repo.create(meta);
+    await repo.putResult(project.id, 'good', {});
+    await fs.writeFile(path.join(repo.dirOf(project.id), 'results', '%E0%A4%A.json'), '{}');
+    expect([...(await repo.resultCache(project.id)).keys()]).toEqual(['good']);
+  });
+
+  it('concurrent writeAnalysis calls keep every version', async () => {
+    const { project } = await repo.create(meta);
+    await Promise.all([
+      repo.writeAnalysis(project.id, 'silences', [{ start: 1, end: 2 }]),
+      repo.writeAnalysis(project.id, 'audio', { wavPath: 'a.wav' }),
+      repo.writeAnalysis(project.id, 'probe', { durationSec: 1, fps: 30, width: 1, height: 1, hasAudio: true }),
+    ]);
+    expect(Object.keys(await repo.analysisVersions(project.id)).sort()).toEqual(['audio', 'probe', 'silences']);
   });
 });
