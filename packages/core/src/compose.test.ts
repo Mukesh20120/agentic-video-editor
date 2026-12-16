@@ -136,13 +136,25 @@ describe('compose: removals and pacing', () => {
     expect(d.outputDurationSec).toBe(0);
   });
 
-  it('a non-prePadded whole-video removal leaves padded head and tail slivers', () => {
+  it('does not pad a whole-video removal: nothing is kept', () => {
     const d = compose(makeProject(10, [op({ removals: [rm(0, 10)] })]));
-    // padded to {0.08, 9.92}: the head and tail slivers are first/last, so they are kept
-    expectRanges(d.keptSegments, [
-      [0, 0.08],
-      [9.92, 10],
-    ]);
+    expect(d.keptSegments).toEqual([]);
+    expect(d.outputDurationSec).toBe(0);
+  });
+
+  it('does not pad the leading edge of a removal touching the start', () => {
+    const d = compose(makeProject(10, [op({ removals: [rm(0, 3)] })]));
+    expectRanges(d.keptSegments, [[2.92, 10]]); // cut {0, 2.92}: only the interior edge is padded
+  });
+
+  it('does not pad the trailing edge of a removal touching the end', () => {
+    const d = compose(makeProject(10, [op({ removals: [rm(7, 10)] })]));
+    expectRanges(d.keptSegments, [[0, 7.08]]); // cut {7.08, 10}
+  });
+
+  it('clamps before the boundary check, so out-of-range edges are not padded', () => {
+    const d = compose(makeProject(10, [op({ removals: [rm(-2, 3), rm(8, 15)] })]));
+    expectRanges(d.keptSegments, [[2.92, 8.08]]); // clamped to {0,3},{8,10}, then interior edges padded
   });
 
   it('clamps removals to [0, durationSec]', () => {

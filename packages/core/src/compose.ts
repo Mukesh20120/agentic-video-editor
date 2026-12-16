@@ -42,10 +42,18 @@ export function compose(project: Project, pacing: PacingConfig = DEFAULT_PACING)
   }
   removals.sort((a, b) => a.start - b.start || a.end - b.end);
 
-  // 3. edge padding (unless prePadded), 4. drop cuts shorter than minCutGap, 5. merge
+  // 3. edge padding (unless prePadded); an edge touching the video start/end is
+  //    never padded (nothing beyond the boundary to protect). Removals are
+  //    already clamped, so the check is exact equality with the bounds.
+  // 4. drop cuts shorter than minCutGap, 5. merge
+  const pad = pacing.edgePadding;
   const cuts = mergeRanges(
     removals
-      .map((r) => (r.prePadded ? { start: r.start, end: r.end } : { start: r.start + pacing.edgePadding, end: r.end - pacing.edgePadding }))
+      .map((r) =>
+        r.prePadded
+          ? { start: r.start, end: r.end }
+          : { start: r.start <= 0 ? r.start : r.start + pad, end: r.end >= duration ? r.end : r.end - pad },
+      )
       .filter((c) => c.end - c.start >= pacing.minCutGap - EPS),
   );
 
