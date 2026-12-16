@@ -1,0 +1,274 @@
+import { randomUUID } from 'node:crypto';
+import {
+  resultKey,
+  type AiClient, type AnalysisKey, type AnalysisMap, type EditDelta, type Operation, type OperationContext,
+  type OperationInstance, type OperationRegistry, type Project,
+} from '@ave/core';
+import type { EventBus } from '../jobs/events';
+import type { JobContext, JobQueue, JobRecord } from '../jobs/queue';
+import type { ProjectRepository } from '../storage/projectRepo';
+import { ProjectNotFoundError, type AnalysisService } from './analysisService';
+
+export { ProjectNotFoundError };
+
+export interface ValidationIssue { path: PropertyKey[]; message: string }
+
+/** Bad operation params (maps to HTTP 400). */
+export class ValidationError extends Error {
+  constructor(public readonly issues: ValidationIssue[], context = 'Invalid params') {
+    super(`${context}: ${issues.map((i) => `${i.path.map(String).join('.') || '(root)'}: ${i.message}`).join('; ')}`);
+    this.name = 'ValidationError';
+  }
+}
+export class OperationNotFoundError extends Error {
+  constructor(id: string) { super(`Operation not found: ${id}`); this.name = 'OperationNotFoundError'; }
+}
+
+const chains = new Map<string, Promise<unknown>>();
+/**
+ * Per-project async mutex (promise chain keyed by project id). Every read-modify-write of
+ * project.json must go through it — including undo/redo callers. Not re-entrant: never nest `run`
+ * for the same id.
+ */
+export const ProjectLocks = {
+  run<T>(projectId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = chains.get(projectId) ?? Promise.resolve();
+    const result = prev.then(fn);
+    const tail = result.then(() => undefined, () => undefined);
+    chains.set(projectId, tail);
+    void tail.then(() => { if (chains.get(projectId) === tail) chains.delete(projectId); });
+    return result;
+  },
+};
+
+export interface OperationPatch {
+  /** Full params (merged over the operation's defaultParams), not a partial patch. */
+  params?: unknown;
+  enabled?: boolean;
+  order?: number;
+  /** Replaces overrides.restoredRemovalIds. */
+  restoredRemovalIds?: string[];
+}
+
+export interface OperationJobPayload { operationId: string }
+
+const errMessage = (e: unknown) => (e instanceof Error ? e.message : String(e));
+const abortError = () => Object.assign(new Error('Aborted'), { name: 'AbortError' });
+const sameParams = (op: Operation<any>, a: unknown, b: unknown) => resultKey(op, a, {}) === resultKey(op, b, {});
+
+type Outcome = 'ok' | 'missing' | 'stale';
+
+export class OperationService {
+  constructor(
+    private readonly repo: ProjectRepository,
+    private readonly registry: OperationRegistry,
+    private readonly analysis: AnalysisService,
+    private readonly ai: AiClient,
+    private readonly queue: JobQueue,
+    private readonly bus: EventBus,
+  ) {
+    queue.register('operation', (job, ctx) => this.runJob(job, ctx));
+  }
+
+  /** Validates `{...defaultParams, ...params}` and returns the parsed (complete) params. */
+  validateParams(op: Operation<any>, params: unknown): unknown {
+    if (params !== undefined && (params === null || typeof params !== 'object' || Array.isArray(params))) {
+      throw new ValidationError([{ path: [], message: 'params must be an object' }], `Invalid params for ${op.type}`);
+    }
+    const r = op.paramsSchema.safeParse({ ...(op.defaultParams as object), ...(params as object | undefined) });
+    if (!r.success) {
+      throw new ValidationError(r.error.issues.map((i) => ({ path: i.path, message: i.message })), `Invalid params for ${op.type}`);
+    }
+    return r.data;
+  }
+
+  async add(projectId: string, type: string, params?: unknown): Promise<OperationInstance> {
+    const op = this.registry.get(type); // UnknownOperationError
+    const parsed = this.validateParams(op, params);
+    return ProjectLocks.run(projectId, async () => {
+      const p = await this.load(projectId);
+      const inst: OperationInstance = {
+        id: randomUUID(), type, params: parsed, enabled: true,
+        order: p.operations.reduce((m, o) => Math.max(m, o.order + 1), 0),
+        overrides: { restoredRemovalIds: [] }, status: 'pending',
+      };
+      await this.commitUserEdit({ ...p, operations: [...p.operations, inst] });
+      this.enqueue(projectId, op, inst.id);
+      return structuredClone(inst);
+    });
+  }
+
+  async update(projectId: string, opId: string, patch: OperationPatch): Promise<OperationInstance> {
+    return ProjectLocks.run(projectId, async () => {
+      const p = await this.load(projectId);
+      const cur = p.operations.find((o) => o.id === opId);
+      if (!cur) throw new OperationNotFoundError(opId);
+      const op = this.registry.get(cur.type);
+      const next: OperationInstance = structuredClone(cur);
+      let rerun = false;
+      if (patch.params !== undefined) {
+        const parsed = this.validateParams(op, patch.params);
+        if (!sameParams(op, parsed, cur.params)) {
+          next.params = parsed;
+          next.status = 'pending';
+          delete next.result;
+          delete next.resultKey;
+          delete next.error;
+          rerun = true;
+        }
+      }
+      if (patch.enabled !== undefined) {
+        if (typeof patch.enabled !== 'boolean') throw new ValidationError([{ path: ['enabled'], message: 'must be a boolean' }]);
+        next.enabled = patch.enabled;
+      }
+      if (patch.order !== undefined) {
+        if (!Number.isFinite(patch.order)) throw new ValidationError([{ path: ['order'], message: 'must be a number' }]);
+        next.order = patch.order;
+      }
+      if (patch.restoredRemovalIds !== undefined) {
+        const ids = patch.restoredRemovalIds;
+        if (!Array.isArray(ids) || ids.some((x) => typeof x !== 'string')) {
+          throw new ValidationError([{ path: ['restoredRemovalIds'], message: 'must be an array of strings' }]);
+        }
+        next.overrides = { ...next.overrides, restoredRemovalIds: [...ids] };
+      }
+      await this.commitUserEdit({ ...p, operations: p.operations.map((o) => (o.id === opId ? next : o)) });
+      if (rerun) this.enqueue(projectId, op, opId);
+      return structuredClone(next);
+    });
+  }
+
+  async remove(projectId: string, opId: string): Promise<void> {
+    await ProjectLocks.run(projectId, async () => {
+      const p = await this.load(projectId);
+      if (!p.operations.some((o) => o.id === opId)) throw new OperationNotFoundError(opId);
+      await this.commitUserEdit({ ...p, operations: p.operations.filter((o) => o.id !== opId) });
+    });
+  }
+
+  /** Re-runs one operation (e.g. "Retry" after a failure). Not a history entry. */
+  async rerun(projectId: string, opId: string): Promise<JobRecord> {
+    return ProjectLocks.run(projectId, async () => {
+      const p = await this.load(projectId);
+      const cur = p.operations.find((o) => o.id === opId);
+      if (!cur) throw new OperationNotFoundError(opId);
+      const op = this.registry.get(cur.type);
+      const next: OperationInstance = { ...cur, status: 'pending' };
+      delete next.error;
+      await this.repo.save({ ...p, operations: p.operations.map((o) => (o.id === opId ? next : o)) });
+      this.publishProject(projectId);
+      return this.enqueue(projectId, op, opId);
+    });
+  }
+
+  /** Enqueues a job for every `pending` operation (call after undo/redo, which can leave ops pending). */
+  async enqueuePending(projectId: string): Promise<JobRecord[]> {
+    const p = await this.load(projectId);
+    return p.operations.filter((o) => o.status === 'pending')
+      .map((o) => this.enqueue(projectId, this.registry.get(o.type), o.id));
+  }
+
+  /**
+   * Job handler for 'operation' jobs (payload {operationId}). Failure handling: the error is recorded
+   * on the operation (status 'failed', error = message; 'Cancelled' when aborted) and then rethrown so
+   * the job record is marked failed/cancelled too. Deleted operations/projects finish quietly.
+   */
+  async runJob(job: JobRecord, ctx?: JobContext): Promise<void> {
+    const { operationId } = (job.payload ?? {}) as Partial<OperationJobPayload>;
+    const projectId = job.projectId;
+    const signal = ctx?.signal ?? new AbortController().signal;
+    const project = await this.repo.get(projectId);
+    const inst = project?.operations.find((o) => o.id === operationId);
+    if (!project || !inst || !operationId) return;
+    let params: unknown = inst.params;
+    try {
+      const op = this.registry.get(inst.type);
+      params = this.validateParams(op, inst.params);
+      await this.analysis.ensure(projectId, op.requires, {
+        signal, progress: (pct) => ctx?.progress(pct * 0.9),
+      });
+      const key = resultKey(op, params, await this.repo.analysisVersions(projectId));
+      const hit = (await this.repo.resultCache(projectId)).get(key);
+      if (hit) {
+        await this.finish(projectId, operationId, inst.params, { status: 'done', result: hit, resultKey: key });
+        return;
+      }
+      if ((await this.finish(projectId, operationId, inst.params, { status: 'running' })) !== 'ok') return;
+
+      const analyses = new Map<AnalysisKey, unknown>();
+      for (const k of op.requires) {
+        const v = await this.repo.readAnalysis(projectId, k);
+        if (v === undefined) throw new Error(`Analysis '${k}' is missing`);
+        analyses.set(k, v);
+      }
+      const octx: OperationContext = {
+        project,
+        analysis: (<K extends AnalysisKey>(k: K): AnalysisMap[K] => {
+          if (!op.requires.includes(k)) throw new Error(`Operation '${op.type}' did not declare analysis '${k}' in requires`);
+          return analyses.get(k) as AnalysisMap[K];
+        }),
+        ai: this.ai,
+        log: { info: () => {}, warn: (msg) => ctx?.warn(msg) },
+        signal,
+      };
+      const delta = await op.run(octx, params);
+      if (signal.aborted) throw abortError();
+      await this.repo.putResult(projectId, key, delta);
+      await this.finish(projectId, operationId, inst.params, { status: 'done', result: delta, resultKey: key });
+    } catch (e) {
+      const outcome = await this.finish(projectId, operationId, inst.params, {
+        status: 'failed', error: signal.aborted ? 'Cancelled' : errMessage(e),
+      });
+      if (outcome === 'missing') return;
+      throw e;
+    }
+  }
+
+  // ---- internals ----
+  private async load(projectId: string): Promise<Project> {
+    const p = await this.repo.get(projectId);
+    if (!p) throw new ProjectNotFoundError(projectId);
+    return p;
+  }
+
+  private async commitUserEdit(p: Project): Promise<void> {
+    const saved = await this.repo.save(p);
+    await this.repo.pushHistory(saved);
+    this.publishProject(p.id);
+  }
+
+  private enqueue(projectId: string, op: Operation<any>, operationId: string): JobRecord {
+    return this.queue.enqueue(projectId, 'operation', op.label, { operationId } satisfies OperationJobPayload);
+  }
+
+  private publishProject(projectId: string): void {
+    this.bus.publish(projectId, { kind: 'project', projectId });
+  }
+
+  /** Job-side status write (no history). Skips if the op is gone or its params changed since the job started. */
+  private finish(
+    projectId: string, opId: string, usedParams: unknown,
+    patch: { status: OperationInstance['status']; result?: EditDelta; resultKey?: string; error?: string },
+  ): Promise<Outcome> {
+    return ProjectLocks.run(projectId, async () => {
+      const p = await this.repo.get(projectId);
+      const cur = p?.operations.find((o) => o.id === opId);
+      if (!p || !cur) return 'missing';
+      const op = this.registry.get(cur.type);
+      if (!sameParams(op, cur.params, usedParams)) return 'stale';
+      const next: OperationInstance = { ...cur, status: patch.status };
+      if (patch.status === 'done') {
+        next.result = patch.result;
+        next.resultKey = patch.resultKey;
+        delete next.error;
+      } else if (patch.status === 'failed') {
+        next.error = patch.error;
+        delete next.result;
+        delete next.resultKey;
+      }
+      await this.repo.save({ ...p, operations: p.operations.map((o) => (o.id === opId ? next : o)) });
+      this.publishProject(projectId);
+      return 'ok';
+    });
+  }
+}
