@@ -1,4 +1,4 @@
-import type { EditDelta, FootageType, Language, OperationInstance, Project, Transcript } from '@ave/core';
+import type { EditDecision, EditDelta, FootageType, Language, OperationInstance, Project, Transcript } from '@ave/core';
 
 export class ApiError extends Error {
   constructor(message: string, readonly status = 0) {
@@ -21,10 +21,8 @@ export interface ProjectSummary {
   updatedAt: string; createdAt: string;
 }
 export interface DecisionHistory { canUndo: boolean; canRedo: boolean }
-// The decision is an opaque EditDecision from core; the editor task will type it further.
-export type EditDecisionView = Record<string, unknown>;
 export interface ProjectDetail {
-  project: Project; decision: EditDecisionView; history: DecisionHistory; jobs: JobRecord[];
+  project: Project; decision: EditDecision; history: DecisionHistory; jobs: JobRecord[];
   transcript?: Transcript; latestPreview?: string;
 }
 export interface OperationDescriptor {
@@ -103,8 +101,8 @@ export const api = {
     request<void>('DELETE', `${proj(projectId)}/operations/${enc(opId)}`),
   rerunOperation: (projectId: string, opId: string) =>
     request<{ jobId: string }>('POST', `${proj(projectId)}/operations/${enc(opId)}/rerun`),
-  undo: (projectId: string) => request<{ project: Project; decision: EditDecisionView; history: DecisionHistory }>('POST', `${proj(projectId)}/undo`),
-  redo: (projectId: string) => request<{ project: Project; decision: EditDecisionView; history: DecisionHistory }>('POST', `${proj(projectId)}/redo`),
+  undo: (projectId: string) => request<{ project: Project; decision: EditDecision; history: DecisionHistory }>('POST', `${proj(projectId)}/undo`),
+  redo: (projectId: string) => request<{ project: Project; decision: EditDecision; history: DecisionHistory }>('POST', `${proj(projectId)}/redo`),
   preview: (projectId: string) => request<{ jobId: string }>('POST', `${proj(projectId)}/preview`),
   exportVideo: (projectId: string) => request<{ jobId: string }>('POST', `${proj(projectId)}/export`),
 
