@@ -96,9 +96,12 @@ describe('normalize-loudness', () => {
 });
 
 describe('createDefaultRegistry', () => {
-  it('registers all four, none ai-capable', () => {
+  it('registers all seven; only retakes and unnecessary are ai-capable', () => {
     const ops = createDefaultRegistry().list();
-    expect(ops.map((o) => o.type).sort()).toEqual(['manual-cut', 'normalize-loudness', 'remove-fillers', 'remove-silence']);
-    expect(ops.every((o) => !o.aiCapable && o.version === 1)).toBe(true);
+    expect(ops.map((o) => o.type).sort()).toEqual([
+      'captions', 'manual-cut', 'normalize-loudness', 'remove-fillers', 'remove-retakes', 'remove-silence', 'remove-unnecessary',
+    ]);
+    expect(ops.filter((o) => o.aiCapable).map((o) => o.type).sort()).toEqual(['remove-retakes', 'remove-unnecessary']);
+    expect(ops.every((o) => o.version === 1)).toBe(true);
   });
 });
