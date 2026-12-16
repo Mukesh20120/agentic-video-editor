@@ -28,13 +28,17 @@ export const removeRetakes: Operation<Record<string, never>> = {
     const idx = new Map(words.map((w, i) => [w.id, i]));
     const removed = new Set<string>();
     const removals: Removal[] = [];
-    for (const g of res.groups) {
-      if (!g.sentenceIds.includes(g.keepId)) {
-        ctx.log.warn(`remove-retakes: dropped group, keepId ${g.keepId} not in its sentenceIds`);
-        continue;
+    const groups = res.groups.filter((g) => {
+      if (!byId.has(g.keepId) || !g.sentenceIds.includes(g.keepId)) {
+        ctx.log.warn(`remove-retakes: dropped group, keepId ${g.keepId} is not a real sentence in its sentenceIds`);
+        return false;
       }
+      return true;
+    });
+    const kept = new Set(groups.map((g) => g.keepId));
+    for (const g of groups) {
       for (const sid of g.sentenceIds) {
-        if (sid === g.keepId || removed.has(sid)) continue;
+        if (kept.has(sid) || removed.has(sid)) continue;
         const s = byId.get(sid);
         const from = s && idx.get(s.wordIds[0]!);
         const to = s && idx.get(s.wordIds[s.wordIds.length - 1]!);

@@ -9,7 +9,7 @@ export const RETAKES_SYSTEM = [
 ].join(' ');
 
 export function retakesPrompt(sentences: Sentence[]): string {
-  return `Sentences, one per line as "id: text":\n${sentences.map((s) => `${s.id}: ${s.text}`).join('\n')}\n\nReturn groups of repeated sentences. For each group give sentenceIds (all sentences in the group, including the kept one), keepId (the one to keep) and a short reason.`;
+  return `Sentences, one per line as "id: text":\n${sentences.map((s) => `${s.id}: ${s.text}`).join('\n')}\n\nReturn groups of repeated sentences. For each group give sentenceIds (all sentences in the group, including the kept one), keepId (the one to keep) and a short reason.\nUse only ids that appear below. Never cut content needed to understand the message; when unsure, keep it. Return an empty list if nothing qualifies.`;
 }
 
 export const UNNECESSARY_SYSTEM = [
@@ -27,5 +27,5 @@ const AGGRESSIVENESS: Record<string, string> = {
 export function unnecessaryPrompt(words: Word[], aggressiveness: string, guidance: string): string {
   const lines = words.map((w) => `${w.id} ${w.text.trim()}`).join('\n');
   const extra = guidance.trim() ? `\nAdditional guidance from the user: ${guidance.trim()}\n` : '';
-  return `Aggressiveness: ${aggressiveness}. ${AGGRESSIVENESS[aggressiveness] ?? ''}${extra}\nWords, one per line as "id text":\n${lines}\n\nReturn cuts as inclusive ranges: fromWordId, toWordId and a short reason.`;
+  return `Aggressiveness: ${aggressiveness}. ${AGGRESSIVENESS[aggressiveness] ?? ''}${extra}\nWords, one per line as "id text":\n${lines}\n\nReturn cuts as inclusive ranges: fromWordId, toWordId and a short reason.\nUse only ids that appear below. Never cut content needed to understand the message; when unsure, keep it. Return an empty list if nothing qualifies.`;
 }

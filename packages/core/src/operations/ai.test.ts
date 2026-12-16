@@ -32,6 +32,22 @@ describe('remove-retakes', () => {
     const { ctx } = makeContext({ transcript: tr }, { ai: fake });
     expect((await removeRetakes.run(ctx, {})).removals ?? []).toHaveLength(0);
   });
+  it('drops a group whose keepId is invented', async () => {
+    const fake = new FakeAiClient(() => ({ groups: [{ sentenceIds: ['s0', 's1', 's99'], keepId: 's99', reason: 'x' }] }));
+    const { ctx, warnings } = makeContext({ transcript: tr }, { ai: fake });
+    expect((await removeRetakes.run(ctx, {})).removals ?? []).toHaveLength(0);
+    expect(warnings.length).toBeGreaterThan(0);
+  });
+  it('never removes a sentence that is the keepId of another group', async () => {
+    const fake = new FakeAiClient(() => ({ groups: [
+      { sentenceIds: ['s0', 's1'], keepId: 's0', reason: 'a' },
+      { sentenceIds: ['s1', 's2'], keepId: 's1', reason: 'b' }] }));
+    const { ctx } = makeContext({ transcript: tr }, { ai: fake });
+    const d = await removeRetakes.run(ctx, {});
+    expect(d.removals).toHaveLength(1);
+    expect(d.removals![0]!.reason).toBe('Retake: b');
+    expect(d.removals![0]!.start).toBeGreaterThan(2);
+  });
 });
 
 describe('remove-unnecessary', () => {
