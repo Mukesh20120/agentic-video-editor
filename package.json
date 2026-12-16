@@ -9,7 +9,8 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "dev": "echo 'dev: placeholder, filled in by a later task'"
+    "dev": "echo 'dev: placeholder, filled in by a later task'",
+    "setup:whisper": "bash scripts/setup-whisper.sh"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
