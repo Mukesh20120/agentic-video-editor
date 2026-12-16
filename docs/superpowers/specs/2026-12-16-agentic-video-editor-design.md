@@ -1,7 +1,10 @@
 # Agentic Video Editor: Design
 
 Date: 2026-12-16
-Status: ready for approval
+Status: approved
+
+> **Scope change (2026-12-16, user decision):** V1 is **English only**. Everything below about Hinglish (Hinglish model, Hindi filler lists, Claude confirming ambiguous fillers, Roman-script transliteration, Devanagari fonts, the Hinglish spike) moves to a later version. `Project.language` stays in the data model (V1 value is always `'en'`) so Hinglish can be added later as new transcriber settings, filler lists and caption options, without restructuring.
+
 
 ## 1. Intent
 

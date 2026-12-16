@@ -21,6 +21,20 @@
 
 **Spec:** `docs/superpowers/specs/2026-12-16-agentic-video-editor-design.md`. Read it before any task. This plan argues from it.
 
+
+## Scope change: English only (user decision, 2026-12-16)
+
+V1 handles **English recordings only**. This overrides every Hinglish item below:
+- **Task 1** is reduced to Steps 1–2 (whisper.cpp setup with the `small.en` model only), plus an English check on whisper.cpp's bundled `samples/jfk.wav` (`-ml 1 -sow -oj`). That output becomes the Task 11 fixture. Hinglish steps 3–5 are skipped and the findings doc is not written.
+- **`Language`** type stays `'en' | 'hinglish'` for future use. The upload form offers English only (a fixed value, no selector). The server rejects `language !== 'en'` with 400 "Only English is supported in this version".
+- **Task 5:** `fillers.ts` contains only `EN_FILLERS`. The `remove-fillers` params are `{ words: string[] }` only (no `ambiguous`, no `confirmAmbiguousWithAi`), with `aiCapable: false`. Hinglish tests are dropped.
+- **Task 6:** no `ambiguousFillers`, and no transliteration in `captions` (`aiCapable: false`; it never calls AI). `CaptionStyle.script` is removed. Prompts don't mention Hinglish. The empty-transcript, unknown-id and no-timestamps tests still apply.
+- **Task 7:** the Devanagari test is dropped.
+- **Task 11:** `WhisperCppTranscriber` takes `{binPath, modelsDir, model: 'small.en'}`, always uses `-l en` and has no Hinglish config. The fixture comes from `jfk.wav`.
+- **Task 13:** the caption font is always `Noto Sans`.
+- **Task 17:** the manual end-to-end check uses a real 10+ minute English recording.
+- **Review Focus 2** still applies.
+
 ## Global Constraints
 
 - Every time value is in seconds on the **source timeline** (the CFR working copy `source.mp4`), except values that are explicitly output-timeline.
