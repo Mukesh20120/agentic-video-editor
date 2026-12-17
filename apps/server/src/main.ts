@@ -1,4 +1,5 @@
 import { execFile } from 'node:child_process';
+import path from 'node:path';
 import { AgentSdkAiClient } from './ai/agentSdkClient';
 import { buildApp } from './app';
 import { config } from './config';
@@ -20,7 +21,7 @@ function hasFontFamily(family: string): Promise<boolean> {
 
 async function main(): Promise<void> {
   const creds = new CredentialStore(config.dataDir);
-  const ai = new AgentSdkAiClient(creds);
+  const ai = new AgentSdkAiClient(creds, undefined, path.join(config.dataDir, 'settings', 'claude-home'));
   const ctx = createContext({
     dataDir: config.dataDir,
     creds,

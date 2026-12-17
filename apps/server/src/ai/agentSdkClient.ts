@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import { query } from '@anthropic-ai/claude-agent-sdk';
 import type { AiClient, AiRequest } from '@ave/core';
 import { z } from 'zod';
@@ -20,21 +21,34 @@ export class NoCredentialError extends AiError {
 type QueryFn = typeof query;
 
 export class AgentSdkAiClient implements AiClient {
-  constructor(private readonly creds: CredentialStore, private readonly queryFn: QueryFn = query) {}
+  /**
+   * `configDir` is an app-private CLAUDE_CONFIG_DIR, so a `/login` stored in ~/.claude can never stand
+   * in for the credential chosen in Settings.
+   */
+  constructor(
+    private readonly creds: CredentialStore,
+    private readonly queryFn: QueryFn = query,
+    private readonly configDir?: string,
+  ) {}
 
   async structured<T>({ system, prompt, schema }: AiRequest<T>): Promise<T> {
     const c = await this.creds.get();
     if (!c.active) throw new NoCredentialError();
 
-    const env: Record<string, string | undefined> = { ...process.env };
-    delete env.ANTHROPIC_AUTH_TOKEN;
-    if (c.active === 'oauth') {
-      env.CLAUDE_CODE_OAUTH_TOKEN = c.oauthToken;
-      delete env.ANTHROPIC_API_KEY;
-    } else {
-      env.ANTHROPIC_API_KEY = c.apiKey;
-      delete env.CLAUDE_CODE_OAUTH_TOKEN;
+    // Explicit env: inherited CLAUDE* vars (e.g. when the server runs inside a Claude Code shell put the
+    // CLI in child-session auth mode and make it ignore ANTHROPIC_API_KEY) and ANTHROPIC_* are dropped.
+    const env: Record<string, string | undefined> = {};
+    for (const [k, v] of Object.entries(process.env)) {
+      if (!/^CLAUDE/.test(k) && !/^ANTHROPIC_/.test(k)) env[k] = v;
     }
+    env.CLAUDE_AGENT_SDK_CLIENT_APP = 'agentic-video-editor';
+    if (this.configDir) {
+      fs.mkdirSync(this.configDir, { recursive: true, mode: 0o700 });
+      fs.chmodSync(this.configDir, 0o700);
+      env.CLAUDE_CONFIG_DIR = this.configDir;
+    }
+    if (c.active === 'oauth') env.CLAUDE_CODE_OAUTH_TOKEN = c.oauthToken;
+    else env.ANTHROPIC_API_KEY = c.apiKey;
 
     let result: unknown;
     try {

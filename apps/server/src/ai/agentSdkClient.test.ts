@@ -54,6 +54,39 @@ describe('AgentSdkAiClient', () => {
     expect(calls[0]!.options.env.CLAUDE_CODE_OAUTH_TOKEN).toBeUndefined();
   });
 
+  it('builds an isolated subprocess env with one credential and a private config dir', async () => {
+    const saved = { ...process.env };
+    Object.assign(process.env, {
+      CLAUDECODE: '1', CLAUDE_CODE_CHILD_SESSION: '1', ANTHROPIC_AUTH_TOKEN: 'leak', ANTHROPIC_BASE_URL: 'http://x',
+      ANTHROPIC_API_KEY: 'ambient', CLAUDE_CODE_OAUTH_TOKEN: 'ambient-oat', KEEP_ME: 'yes',
+    });
+    try {
+      const creds = new CredentialStore(dir, {});
+      await creds.set({ oauthToken: 'oat-1', apiKey: 'sk-2', active: 'apiKey' });
+      const cfg = path.join(dir, 'claude-home');
+      const { fn, calls } = stub([success]);
+      await new AgentSdkAiClient(creds, fn, cfg).structured(req);
+      const env = calls[0]!.options.env as Record<string, string>;
+      const claudeish = Object.keys(env).filter((k) => /^(CLAUDE|ANTHROPIC_)/.test(k)).sort();
+      expect(claudeish).toEqual(['ANTHROPIC_API_KEY', 'CLAUDE_AGENT_SDK_CLIENT_APP', 'CLAUDE_CONFIG_DIR']);
+      expect(env.ANTHROPIC_API_KEY).toBe('sk-2');
+      expect(env.CLAUDE_CONFIG_DIR).toBe(cfg);
+      expect(env.KEEP_ME).toBe('yes');
+      expect(fs.statSync(cfg).mode & 0o777).toBe(0o700);
+
+      await creds.set({ active: 'oauth' });
+      const second = stub([success]);
+      await new AgentSdkAiClient(creds, second.fn, cfg).structured(req);
+      const env2 = second.calls[0]!.options.env as Record<string, string>;
+      expect(env2.CLAUDE_CODE_OAUTH_TOKEN).toBe('oat-1');
+      expect(env2.ANTHROPIC_API_KEY).toBeUndefined();
+      expect(Object.keys(env2).filter((k) => /^ANTHROPIC_/.test(k))).toEqual([]);
+    } finally {
+      for (const k of Object.keys(process.env)) if (!(k in saved)) delete process.env[k];
+      Object.assign(process.env, saved);
+    }
+  });
+
   it('throws NoCredentialError without calling the SDK', async () => {
     const { fn, calls } = stub([success]);
     const err = await new AgentSdkAiClient(new CredentialStore(dir, {}), fn).structured(req).catch((e) => e);
