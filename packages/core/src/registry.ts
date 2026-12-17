@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { Operation } from './ports';
+import type { AnalysisKey } from './types';
 
 export class UnknownOperationError extends Error {
   constructor(public readonly opType: string) {
@@ -13,6 +14,7 @@ export interface OperationDescription {
   label: string;
   description: string;
   aiCapable: boolean;
+  requires: AnalysisKey[];
   jsonSchema: unknown;
   defaultParams: unknown;
 }
@@ -41,6 +43,7 @@ export class OperationRegistry {
       label: op.label,
       description: op.description,
       aiCapable: op.aiCapable,
+      requires: op.requires,
       jsonSchema: z.toJSONSchema(op.paramsSchema, { target: 'draft-7' }),
       defaultParams: op.defaultParams,
     }));

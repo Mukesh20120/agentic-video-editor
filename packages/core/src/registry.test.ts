@@ -31,6 +31,7 @@ describe('OperationRegistry', () => {
     expect(d?.type).toBe('sample');
     expect(d?.aiCapable).toBe(true);
     expect(d?.defaultParams).toEqual({ n: 1 });
+    expect(d?.requires).toEqual(['transcript']);
     const s = d?.jsonSchema as { $schema: string; properties: Record<string, unknown> };
     expect(s.$schema).toContain('draft-07');
     expect(s.properties).toHaveProperty('n');

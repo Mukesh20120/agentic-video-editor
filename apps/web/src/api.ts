@@ -26,7 +26,7 @@ export interface ProjectDetail {
   transcript?: Transcript; latestPreview?: string;
 }
 export interface OperationDescriptor {
-  type: string; label: string; description: string; aiCapable: boolean;
+  type: string; label: string; description: string; aiCapable: boolean; requires: string[];
   jsonSchema: unknown; defaultParams: unknown;
 }
 export interface Settings { active: 'oauth' | 'apiKey' | null; oauthToken?: string; apiKey?: string; model: string }
