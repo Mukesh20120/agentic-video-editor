@@ -13,7 +13,7 @@ export const removeRetakes: Operation<Record<string, never>> = {
   type: 'remove-retakes',
   label: 'Remove retakes',
   description: 'Uses Claude to find repeated takes of a sentence and keeps the best one.',
-  version: 1,
+  version: 2, // 2: content-stable removal ids
   paramsSchema: paramsSchema as unknown as Operation<Record<string, never>>['paramsSchema'],
   defaultParams: {},
   requires: ['transcript'],
@@ -47,7 +47,7 @@ export const removeRetakes: Operation<Record<string, never>> = {
           continue;
         }
         removed.add(sid);
-        removals.push(wordSpanRemoval(words, from, to, DEFAULT_PACING, `Retake: ${g.reason}`, `remove-retakes:${removals.length}`));
+        removals.push(wordSpanRemoval(words, from, to, DEFAULT_PACING, `Retake: ${g.reason}`, `remove-retakes:${sid}`));
       }
     }
     return { removals };

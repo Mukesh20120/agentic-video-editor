@@ -17,7 +17,7 @@ export const removeSilence: Operation<RemoveSilenceParams> = {
   type: 'remove-silence',
   label: 'Remove silences',
   description: 'Cuts long silent gaps, leaving a short natural pause.',
-  version: 1,
+  version: 2, // 2: content-stable removal ids
   paramsSchema,
   defaultParams: { strength: 'medium' },
   requires: ['silences'],
@@ -25,10 +25,16 @@ export const removeSilence: Operation<RemoveSilenceParams> = {
   async run(ctx, params) {
     const { minLength, pause } = STRENGTH[params.strength];
     const removals: Removal[] = [];
+    const seen = new Set<string>();
     for (const s of ctx.analysis('silences')) {
       if (s.end - s.start < minLength - EPS) continue;
+      // Keyed by the analysed silence start, which does not depend on strength.
+      const base = `remove-silence:${s.start.toFixed(3)}`;
+      let id = base;
+      for (let n = 2; seen.has(id); n++) id = `${base}#${n}`;
+      seen.add(id);
       removals.push({
-        id: `remove-silence:${removals.length}`,
+        id,
         start: s.start + pause / 2,
         end: s.end - pause / 2,
         reason: `Silence ${(s.end - s.start).toFixed(2)}s`,

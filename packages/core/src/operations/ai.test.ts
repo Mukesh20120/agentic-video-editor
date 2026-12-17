@@ -18,7 +18,7 @@ describe('remove-retakes', () => {
     const { ctx, warnings } = makeContext({ transcript: tr }, { ai: fake });
     const d = await removeRetakes.run(ctx, {});
     expect(d.removals).toHaveLength(1);
-    expect(d.removals![0]!.id).toBe('remove-retakes:0');
+    expect(d.removals![0]!.id).toBe('remove-retakes:s0');
     expect(d.removals![0]!.reason).toBe('Retake: restart');
     expect(d.removals![0]!.start).toBeCloseTo(0, 9);
     expect(d.removals![0]!.end).toBeGreaterThan(1.3);
@@ -58,7 +58,7 @@ describe('remove-unnecessary', () => {
     const { ctx } = makeContext({ transcript: t }, { ai: fake });
     const d = await removeUnnecessary.run(ctx, { aggressiveness: 'medium', guidance: 'cut tangents' });
     expect(d.removals).toHaveLength(1);
-    expect(d.removals![0]!.id).toBe('remove-unnecessary:0');
+    expect(d.removals![0]!.id).toBe('remove-unnecessary:w3-w8');
     expect(fake.calls[0]!.prompt).toContain('w3 x3');
     expect(fake.calls[0]!.prompt + fake.calls[0]!.system).toContain('cut tangents');
     expect(fake.calls[0]!.prompt + fake.calls[0]!.system).toContain('medium');

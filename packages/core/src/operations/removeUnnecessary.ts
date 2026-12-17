@@ -14,7 +14,7 @@ export const removeUnnecessary: Operation<RemoveUnnecessaryParams> = {
   type: 'remove-unnecessary',
   label: 'Remove unnecessary words',
   description: 'Uses Claude to cut false starts, tangents and other unnecessary speech.',
-  version: 1,
+  version: 2, // 2: content-stable removal ids
   paramsSchema,
   defaultParams: { aggressiveness: 'light', guidance: '' },
   requires: ['transcript'],
@@ -47,8 +47,9 @@ export const removeUnnecessary: Operation<RemoveUnnecessaryParams> = {
         last.reasons.push(...s.reasons);
       } else merged.push(s);
     }
-    const removals: Removal[] = merged.map((s, n) =>
-      wordSpanRemoval(words, s.from, s.to, DEFAULT_PACING, [...new Set(s.reasons)].join('; '), `remove-unnecessary:${n}`));
+    // Merged spans are disjoint, so from-to ids are unique.
+    const removals: Removal[] = merged.map((s) => wordSpanRemoval(words, s.from, s.to, DEFAULT_PACING,
+      [...new Set(s.reasons)].join('; '), `remove-unnecessary:${words[s.from]!.id}-${words[s.to]!.id}`));
     return { removals };
   },
 };

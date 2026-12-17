@@ -9,7 +9,7 @@ const words: Word[] = Array.from({ length: 8 }, (_, i) => ({
   id: `w${i}`, text: `word${i}`, start: i, end: i + 0.9, confidence: 1,
 }));
 const removal: AttributedRemoval = {
-  id: 'remove-fillers:0', start: 1, end: 2, reason: 'filler "um"', operationId: 'op1', operationType: 'remove-fillers',
+  id: 'remove-fillers:w0', start: 1, end: 2, reason: 'filler "um"', operationId: 'op1', operationType: 'remove-fillers',
 };
 
 function setup(over: Partial<React.ComponentProps<typeof Transcript>> = {}) {
@@ -28,7 +28,7 @@ describe('Transcript', () => {
     expect(w1.title).toBe('filler "um"');
     expect(word('w0').style.textDecoration).not.toContain('line-through');
     fireEvent.click(w1);
-    expect(props.onRestore).toHaveBeenCalledWith('op1', 'remove-fillers:0');
+    expect(props.onRestore).toHaveBeenCalledWith('op1', 'remove-fillers:w0');
     expect(props.onSeek).not.toHaveBeenCalled();
   });
 

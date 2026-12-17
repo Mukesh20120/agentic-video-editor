@@ -1,4 +1,4 @@
-import type { OperationInstance, Word } from '@ave/core';
+import { manualCutRemovalId, type OperationInstance, type Word } from '@ave/core';
 import type { ProjectDetail } from '../api';
 
 export interface Span { fromWordId: string; toWordId: string }
@@ -10,16 +10,19 @@ const spansOf = (op: OperationInstance): Span[] => {
 };
 
 /**
- * Patch that restores one removal. Manual-cut removal ids are positional (`manual-cut:n`), so a stored
- * restore id would point at the wrong span after any later edit: drop span n instead.
+ * Patch that restores one removal. A manual-cut restore removes the span itself (keeping a restore
+ * id for a span the user no longer wants cut would only clutter the params): the removal id
+ * `manual-cut:<from>-<to>` names the span, so drop every span with those ends (either orientation).
  * Returns null if the removal id does not belong to a span.
  */
 export function restorePatch(op: OperationInstance, removalId: string): OpPatch | null {
   if (op.type === 'manual-cut') {
-    const n = Number(removalId.slice(removalId.lastIndexOf(':') + 1));
     const spans = spansOf(op);
-    if (!Number.isInteger(n) || n < 0 || n >= spans.length) return null;
-    return { params: { spans: spans.filter((_, i) => i !== n) } };
+    const named = (s: Span) => manualCutRemovalId(s.fromWordId, s.toWordId) === removalId
+      || manualCutRemovalId(s.toWordId, s.fromWordId) === removalId;
+    const rest = spans.filter((s) => !named(s));
+    if (rest.length === spans.length) return null;
+    return { params: { spans: rest } };
   }
   const restored = op.overrides.restoredRemovalIds;
   return { restoredRemovalIds: restored.includes(removalId) ? restored : [...restored, removalId] };

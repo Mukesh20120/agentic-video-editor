@@ -14,13 +14,13 @@ describe('remove-silence', () => {
     expect(d.removals).toHaveLength(1);
     expect(d.removals![0]!.start).toBeCloseTo(3.125, 9);
     expect(d.removals![0]!.end).toBeCloseTo(3.875, 9);
-    expect(d.removals![0]).toMatchObject({ id: 'remove-silence:0' });
+    expect(d.removals![0]).toMatchObject({ id: 'remove-silence:3.000' });
     expect(d.removals![0]!.prePadded).toBeFalsy();
   });
   it('aggressive also includes the short silence', async () => {
     const { ctx } = makeContext({ silences });
     const d = await removeSilence.run(ctx, { strength: 'aggressive' });
-    expect(d.removals!.map((r) => r.id)).toEqual(['remove-silence:0', 'remove-silence:1', 'remove-silence:2']);
+    expect(d.removals!.map((r) => r.id)).toEqual(['remove-silence:1.000', 'remove-silence:3.000', 'remove-silence:6.000']);
     expect(d.removals![2]!.start).toBeCloseTo(6.075, 9);
     expect(d.removals![2]!.end).toBeCloseTo(6.285, 9);
   });
@@ -35,7 +35,7 @@ describe('remove-fillers', () => {
   it('removes "um", "you know" and "uh" but not "umbrella"', async () => {
     const { ctx } = makeContext({ transcript });
     const d = await removeFillers.run(ctx, removeFillers.defaultParams);
-    expect(d.removals!.map((r) => r.id)).toEqual(['remove-fillers:0', 'remove-fillers:1', 'remove-fillers:2']);
+    expect(d.removals!.map((r) => r.id)).toEqual(['remove-fillers:w1', 'remove-fillers:w5', 'remove-fillers:w7']);
     expect(d.removals!.map((r) => r.reason)).toEqual(['Filler: "um"', 'Filler: "you know"', 'Filler: "uh"']);
     expect(d.removals!.every((r) => r.prePadded)).toBe(true);
     // "you know" spans w5..w6
@@ -63,7 +63,7 @@ describe('manual-cut', () => {
     const { ctx, warnings } = makeContext({ transcript });
     const d = await manualCut.run(ctx, { spans: [{ fromWordId: 'w1', toWordId: 'w2' }] });
     expect(d.removals).toHaveLength(1);
-    expect(d.removals![0]).toMatchObject({ id: 'manual-cut:0', reason: 'Manual cut', prePadded: true });
+    expect(d.removals![0]).toMatchObject({ id: 'manual-cut:w1-w2', reason: 'Manual cut', prePadded: true });
     expect(warnings).toHaveLength(0);
   });
   it('normalizes reversed spans', async () => {
@@ -77,7 +77,7 @@ describe('manual-cut', () => {
     const d = await manualCut.run(ctx, {
       spans: [{ fromWordId: 'nope', toWordId: 'w1' }, { fromWordId: 'w1', toWordId: 'w1' }],
     });
-    expect(d.removals!.map((r) => r.id)).toEqual(['manual-cut:1']);
+    expect(d.removals!.map((r) => r.id)).toEqual(['manual-cut:w1-w1']);
     expect(warnings).toHaveLength(1);
   });
   it('yields no removals for the default params', async () => {
@@ -102,6 +102,10 @@ describe('createDefaultRegistry', () => {
       'captions', 'manual-cut', 'normalize-loudness', 'remove-fillers', 'remove-retakes', 'remove-silence', 'remove-unnecessary',
     ]);
     expect(ops.filter((o) => o.aiCapable).map((o) => o.type).sort()).toEqual(['remove-retakes', 'remove-unnecessary']);
-    expect(ops.every((o) => o.version === 1)).toBe(true);
+    // removal ops are at version 2 (content-stable removal ids)
+    expect(Object.fromEntries(ops.map((o) => [o.type, o.version]))).toEqual({
+      'remove-silence': 2, 'remove-fillers': 2, 'manual-cut': 2, 'normalize-loudness': 1,
+      'remove-retakes': 2, 'remove-unnecessary': 2, captions: 1,
+    });
   });
 });

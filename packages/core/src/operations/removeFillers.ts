@@ -13,7 +13,7 @@ export const removeFillers: Operation<RemoveFillersParams> = {
   type: 'remove-fillers',
   label: 'Remove filler words',
   description: 'Cuts filler words and phrases such as "um" and "you know".',
-  version: 1,
+  version: 2, // 2: content-stable removal ids
   paramsSchema,
   defaultParams: { words: EN_FILLERS },
   requires: ['transcript'],
@@ -29,7 +29,7 @@ export const removeFillers: Operation<RemoveFillersParams> = {
       const hit = phrases.find((p) => p.every((t, k) => tokens[i + k] === t));
       if (!hit) { i++; continue; }
       const to = i + hit.length - 1;
-      removals.push(wordSpanRemoval(words, i, to, DEFAULT_PACING, `Filler: "${hit.join(' ')}"`, `remove-fillers:${removals.length}`));
+      removals.push(wordSpanRemoval(words, i, to, DEFAULT_PACING, `Filler: "${hit.join(' ')}"`, `remove-fillers:${words[i]!.id}`));
       i = to + 1;
     }
     return { removals };
