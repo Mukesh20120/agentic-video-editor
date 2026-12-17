@@ -67,3 +67,17 @@ main:has(.editor-page) { max-width: 1400px; }
 .chip { display: inline-flex; align-items: center; gap: 2px; background: #eef0f2; border-radius: 12px; padding: 1px 4px 1px 8px; }
 .chip button { background: none; color: #4a5059; padding: 0 4px; }
 .chip-input { flex: 1; min-width: 100px; padding: 4px 6px; border: 1px solid #c8cdd3; border-radius: 6px; }
+.side-column { display: grid; gap: 16px; }
+.export-panel, .settings-page { background: #fff; border: 1px solid #e1e4e8; border-radius: 8px; padding: 16px; }
+.settings-page { max-width: 560px; display: grid; gap: 12px; }
+.settings-group { border: 1px solid #e1e4e8; border-radius: 6px; display: grid; gap: 6px; }
+.settings-field { display: flex; flex-direction: column; gap: 4px; font-size: 0.9rem; }
+.settings-row { display: flex; gap: 8px; }
+.settings-row input, .settings-field input[type=text] { flex: 1; padding: 6px 8px; border: 1px solid #c8cdd3; border-radius: 6px; }
+.settings-actions { display: flex; gap: 8px; }
+.export-job { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 8px 0; }
+.export-progress, .export-failed { display: inline-flex; align-items: center; gap: 8px; }
+.export-warning { flex-basis: 100%; }
+.hint { font-size: 0.8rem; margin: 0 0 8px; }
+.preview-video { width: 100%; border-radius: 6px; background: #000; margin-bottom: 8px; }
+.export-list { padding-left: 18px; font-size: 0.9rem; }

@@ -6,6 +6,8 @@ import { Player } from '../editor/Player';
 import { TimelineBar } from '../editor/TimelineBar';
 import { Transcript } from '../editor/Transcript';
 import { OperationsPanel } from '../editor/OperationsPanel';
+import { ExportPanel } from '../editor/ExportPanel';
+import { TranscriptLoader } from '../editor/TranscriptLoader';
 import { manualCutAction, orderedSpan, restorePatch, withJob } from '../editor/editActions';
 
 export function EditorPage() {
@@ -140,9 +142,19 @@ export function EditorPage() {
                   onRestore={onRestore}
                   onManualCut={onManualCut}
                 />
-              ) : <p className="muted">Transcript not ready yet.</p>}
+              ) : <TranscriptLoader projectId={id} operations={project.operations} onChanged={load} />}
             </section>
-            <OperationsPanel projectId={id} operations={project.operations} jobs={detail.jobs} onChanged={load} />
+            <div className="side-column">
+              <OperationsPanel projectId={id} operations={project.operations} jobs={detail.jobs} onChanged={load} />
+              <ExportPanel
+                projectId={id}
+                kept={decision.keptSegments}
+                exports={project.exports}
+                jobs={detail.jobs}
+                latestPreview={detail.latestPreview}
+                onChanged={load}
+              />
+            </div>
           </div>
         </>
       )}
