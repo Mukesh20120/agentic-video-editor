@@ -11,7 +11,7 @@ import { ProjectRepository } from '../storage/projectRepo';
 import { EventBus, type ServerEvent } from '../jobs/events';
 import { JobQueue } from '../jobs/queue';
 import { AnalysisCycleError, AnalysisService, transcriptAnalyzer } from './analysisService';
-import { OperationNotFoundError, OperationService, ValidationError } from './operationService';
+import { OperationNotFoundError, OperationService, ProjectLocks, ValidationError } from './operationService';
 
 const TRANSCRIPT: Transcript = {
   language: 'en',
@@ -271,6 +271,31 @@ describe('OperationService', () => {
     expect(jobs.map((j) => j.status)).toEqual(['done', 'done']);
     expect(await opById(inst.id)).toMatchObject({ status: 'done', params: { tag: 'b' } });
     expect((await opById(inst.id))?.result?.removals?.[0]).toMatchObject({ id: 'r-b', start: 7 });
+  });
+
+  it('undo while the op job is running: the op is re-enqueued and ends done with the restored params', async () => {
+    const inst = await ops.add(projectId, 'ai-op', { tag: 'a' });
+    await queue.onIdle();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    ai = new FakeAiClient(async () => { await gate; return { cut: 9 }; });
+    const registry = new OperationRegistry();
+    registry.register(aiOp);
+    const q2 = new JobQueue(repo, bus);
+    const svc = new OperationService(repo, registry, new AnalysisService(repo, [fakeAudio], fakeTranscriber), ai, q2, bus);
+    await svc.update(projectId, inst.id, { params: { tag: 'b' } });
+    const end = Date.now() + 2000;
+    while (ai.calls.length === 0 && Date.now() < end) await new Promise((r) => setTimeout(r, 2));
+    expect(ai.calls).toHaveLength(1); // the 'b' job is running (blocked in the AI call)
+
+    await ProjectLocks.run(projectId, () => repo.undo(projectId));
+    expect(await svc.enqueuePending(projectId)).toHaveLength(1);
+    release();
+    await q2.onIdle();
+    const op = await opById(inst.id);
+    expect(op).toMatchObject({ status: 'done', params: { tag: 'a', strength: 'low' } });
+    expect(op?.result?.removals?.[0]?.id).toBe('r-a');
+    expect(ai.calls).toHaveLength(1); // 'a' came from the result cache
   });
 
   it('enqueuePending does not duplicate jobs for ops that already have one', async () => {

@@ -59,6 +59,9 @@ const sameParams = (op: Operation<any>, a: unknown, b: unknown) => resultKey(op,
 type Outcome = 'ok' | 'missing' | 'stale';
 
 export class OperationService {
+  /** Running operation job id -> the op params it captured when it started (see enqueuePending). */
+  private readonly runningParams = new Map<string, unknown>();
+
   constructor(
     private readonly repo: ProjectRepository,
     private readonly registry: OperationRegistry,
@@ -164,13 +167,15 @@ export class OperationService {
   }
 
   /**
-   * Enqueues a job for every `pending` operation that has no queued/running job yet
-   * (call after undo/redo, which can leave ops pending).
+   * Enqueues a job for every `pending` operation that no active job covers (call after undo/redo,
+   * which can leave ops pending). A queued job covers the op (it reads the params when it starts);
+   * a running job covers it only if it captured the op's current params — one that captured older
+   * params (undo/redo changed them meanwhile) will end 'stale', so the op needs a new job.
    */
   async enqueuePending(projectId: string): Promise<JobRecord[]> {
     const p = await this.load(projectId);
     return p.operations
-      .filter((o) => o.status === 'pending' && this.jobsFor(projectId, o.id).length === 0)
+      .filter((o) => o.status === 'pending' && !this.isCovered(projectId, o))
       .map((o) => this.enqueue(projectId, this.registry.get(o.type), o.id));
   }
 
@@ -208,6 +213,19 @@ export class OperationService {
     const project = await this.repo.get(projectId);
     const inst = project?.operations.find((o) => o.id === operationId);
     if (!project || !inst || !operationId) return;
+    this.runningParams.set(job.id, inst.params);
+    try {
+      await this.runCaptured(job, ctx, signal, project, inst, operationId);
+    } finally {
+      this.runningParams.delete(job.id);
+    }
+  }
+
+  private async runCaptured(
+    job: JobRecord, ctx: JobContext | undefined, signal: AbortSignal,
+    project: Project, inst: OperationInstance, operationId: string,
+  ): Promise<void> {
+    const projectId = job.projectId;
     let params: unknown = inst.params;
     try {
       const op = this.registry.get(inst.type);
@@ -275,6 +293,14 @@ export class OperationService {
 
   private enqueue(projectId: string, op: Operation<any>, operationId: string): JobRecord {
     return this.queue.enqueue(projectId, 'operation', op.label, { operationId } satisfies OperationJobPayload);
+  }
+
+  private isCovered(projectId: string, o: OperationInstance): boolean {
+    const op = this.registry.get(o.type);
+    return this.jobsFor(projectId, o.id).some((j) => {
+      if (j.status === 'queued' || !this.runningParams.has(j.id)) return true; // will read the current params
+      return sameParams(op, this.runningParams.get(j.id), o.params);
+    });
   }
 
   private jobsFor(projectId: string, opId: string): JobRecord[] {
