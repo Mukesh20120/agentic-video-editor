@@ -3,6 +3,7 @@ import type { Operation } from '../ports';
 import { DEFAULT_PACING, type Removal } from '../types';
 import { wordSpanRemoval } from '../words';
 import { UNNECESSARY_SYSTEM, unnecessaryPrompt } from './prompts';
+import { assertTranscriptFitsOneRequest } from './requestSize';
 
 const paramsSchema = z.object({ aggressiveness: z.enum(['light', 'medium', 'strong']), guidance: z.string() });
 export type RemoveUnnecessaryParams = z.infer<typeof paramsSchema>;
@@ -22,6 +23,7 @@ export const removeUnnecessary: Operation<RemoveUnnecessaryParams> = {
   async run(ctx, params) {
     const { words } = ctx.analysis('transcript');
     if (words.length === 0) return {};
+    assertTranscriptFitsOneRequest(words);
     const res = await ctx.ai.structured({
       system: UNNECESSARY_SYSTEM,
       prompt: unnecessaryPrompt(words, params.aggressiveness, params.guidance),

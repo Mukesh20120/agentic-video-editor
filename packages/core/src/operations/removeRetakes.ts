@@ -3,6 +3,7 @@ import type { Operation } from '../ports';
 import { DEFAULT_PACING, type Removal } from '../types';
 import { wordSpanRemoval } from '../words';
 import { RETAKES_SYSTEM, retakesPrompt } from './prompts';
+import { assertTranscriptFitsOneRequest } from './requestSize';
 
 const paramsSchema = z.object({});
 const responseSchema = z.object({
@@ -21,6 +22,7 @@ export const removeRetakes: Operation<Record<string, never>> = {
   async run(ctx) {
     const { words, sentences } = ctx.analysis('transcript');
     if (words.length === 0 || sentences.length === 0) return {};
+    assertTranscriptFitsOneRequest(words);
     const res = await ctx.ai.structured({
       system: RETAKES_SYSTEM, prompt: retakesPrompt(sentences), schema: responseSchema,
     });

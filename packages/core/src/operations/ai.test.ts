@@ -95,6 +95,35 @@ describe('AI operation contract', () => {
   });
 });
 
+describe('single-request size guard (~2 hours)', () => {
+  const TOO_LONG = /too long for one Claude request/;
+  const long = (n: number, step: number): Transcript => {
+    const words: Word[] = Array.from({ length: n }, (_, i) => ({ id: `w${i}`, text: i % 10 === 9 ? ' end.' : ' x', start: i * step, end: i * step + step / 2, confidence: 1 }));
+    return { language: 'en', words, sentences: buildSentences(words) };
+  };
+  const overDuration = long(2000, 3.7); // last word ends after 7200 s with few words
+  const overWords = long(25001, 0.1); // ~42 minutes, but more than 25,000 words
+  const justUnder = long(2000, 3.5); // last word ends at ~6998 s
+
+  for (const [name, run] of [
+    ['remove-retakes', (ctx: Parameters<typeof removeRetakes.run>[0]) => removeRetakes.run(ctx, {})],
+    ['remove-unnecessary', (ctx: Parameters<typeof removeRetakes.run>[0]) => removeUnnecessary.run(ctx, removeUnnecessary.defaultParams)],
+  ] as const) {
+    it(`${name} fails clearly above ~2 hours or 25,000 words without calling Claude`, async () => {
+      for (const t of [overDuration, overWords]) {
+        const fake = new FakeAiClient(() => ({ groups: [], cuts: [] }));
+        const { ctx } = makeContext({ transcript: t }, { ai: fake });
+        await expect(run(ctx)).rejects.toThrow(TOO_LONG);
+        expect(fake.calls).toHaveLength(0);
+      }
+      const fake = new FakeAiClient(() => ({ groups: [], cuts: [] }));
+      const { ctx } = makeContext({ transcript: justUnder }, { ai: fake });
+      await run(ctx);
+      expect(fake.calls).toHaveLength(1);
+    });
+  }
+});
+
 describe('captions', () => {
   it('emits trimmed words with ids and timing, skipping blanks; never calls ai', async () => {
     const t = mk(['Hello', ' ', 'world.']);
