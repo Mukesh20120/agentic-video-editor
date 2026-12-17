@@ -21,7 +21,8 @@ function parsePort(v: string | undefined): number | undefined {
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   return {
-    dataDir: path.resolve(process.cwd(), env.DATA_DIR ?? './data'),
+    /** Default `<repoRoot>/data` whatever the cwd (npm -w runs in apps/server); env DATA_DIR, relative to the repo root. */
+    dataDir: path.resolve(repoRoot, env.DATA_DIR ?? 'data'),
     port: parsePort(env.PORT) ?? 3002,
     webPort: parsePort(env.WEB_PORT) ?? 5173,
     host: '127.0.0.1',

@@ -393,5 +393,30 @@ describe('deletion and startup cleanup', () => {
       await fs.rm(dir2, { recursive: true, force: true });
     }
   });
+
+  it('startup cleanup: one project that cannot be deleted is logged and skipped; the rest are cleaned', async () => {
+    const dir2 = await fs.mkdtemp(path.join(os.tmpdir(), 'ave-cleanup-'));
+    try {
+      const c = createContext({
+        dataDir: dir2, transcriber: fakeTranscriber, ai: new FakeAiClient(() => ({})),
+        testConnection: async () => ({ ok: true, message: '' }),
+      });
+      const stuck = await c.repo.create({ name: 'stuck', footageType: 'camera', language: 'en' });
+      const orphan = await c.repo.create({ name: 'orphan', footageType: 'camera', language: 'en' });
+      for (const p of [stuck, orphan]) await fs.writeFile(path.join(p.dir, 'upload.mp4'), 'x');
+      const realDelete = c.repo.delete.bind(c.repo);
+      c.repo.delete = async (id: string) => {
+        if (id === stuck.project.id) throw new Error('EACCES: permission denied');
+        return realDelete(id);
+      };
+      const logs: string[] = [];
+      const deleted = await cleanupIncompleteProjects(c.repo, c.queue, (m) => logs.push(m));
+      expect(deleted).toEqual([orphan.project.id]);
+      expect(logs.some((m) => m.includes(stuck.project.id) && m.includes('EACCES'))).toBe(true);
+      expect((await c.repo.list()).map((p) => p.name)).toEqual(['stuck']);
+    } finally {
+      await fs.rm(dir2, { recursive: true, force: true });
+    }
+  });
 });
 

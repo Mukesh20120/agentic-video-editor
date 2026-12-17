@@ -71,17 +71,22 @@ export async function cleanupIncompleteProjects(
   const deleted: string[] = [];
   for (const p of await repo.list()) {
     if (p.durationSec > 0) continue;
-    const jobs = await queue.list(p.id);
-    const interrupted = jobs.some((j) => j.type === 'ingest' && j.status === 'interrupted');
-    let leftoverUpload = false;
-    if (!interrupted && queue.activeJobs(p.id).length === 0) {
-      const files = await fs.readdir(repo.dirOf(p.id)).catch(() => [] as string[]);
-      leftoverUpload = files.some((f) => /^upload\.[a-z0-9]+$/.test(f));
+    // One bad project (e.g. an undeletable folder) must not stop the server from starting.
+    try {
+      const jobs = await queue.list(p.id);
+      const interrupted = jobs.some((j) => j.type === 'ingest' && j.status === 'interrupted');
+      let leftoverUpload = false;
+      if (!interrupted && queue.activeJobs(p.id).length === 0) {
+        const files = await fs.readdir(repo.dirOf(p.id)).catch(() => [] as string[]);
+        leftoverUpload = files.some((f) => /^upload\.[a-z0-9]+$/.test(f));
+      }
+      if (!interrupted && !leftoverUpload) continue;
+      await deleteProject(repo, p.id);
+      deleted.push(p.id);
+      log(`Deleted project ${p.id} ("${p.name}"): its import was interrupted`);
+    } catch (e) {
+      log(`Could not clean up incomplete project ${p.id}: ${e instanceof Error ? e.message : String(e)}`);
     }
-    if (!interrupted && !leftoverUpload) continue;
-    await deleteProject(repo, p.id);
-    deleted.push(p.id);
-    log(`Deleted project ${p.id} ("${p.name}"): its import was interrupted`);
   }
   return deleted;
 }

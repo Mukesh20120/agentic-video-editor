@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import type { CaptionTrack, TimeRange } from '@ave/core';
-import { activeCaptionWords, nextPlayableTime } from './skip';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { groupLines, type CaptionTrack, type TimeRange } from '@ave/core';
+import { activeCaptionLine, nextPlayableTime } from './skip';
 
 export interface PlayerProps {
   src: string;
@@ -92,9 +92,14 @@ export function Player({ src, kept, captions, onTime, seekRequest }: PlayerProps
     v.currentTime = target ?? keptRef.current[keptRef.current.length - 1]?.end ?? 0;
   }, [seekRequest]);
 
-  const { line, activeId } = captions
-    ? activeCaptionWords(time, captions.words, captions.style.maxWordsPerLine)
-    : { line: [] };
+  // Grouping a 30-minute track (~6k words) on every frame is wasted work: group once per track.
+  const words = captions?.words;
+  const maxWordsPerLine = captions?.style.maxWordsPerLine;
+  const lines = useMemo(
+    () => (words && maxWordsPerLine !== undefined ? groupLines(words, maxWordsPerLine) : []),
+    [words, maxWordsPerLine],
+  );
+  const { line, activeId } = activeCaptionLine(time, lines);
 
   return (
     <div className="player">

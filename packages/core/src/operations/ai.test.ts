@@ -26,6 +26,9 @@ describe('remove-retakes', () => {
     expect(warnings.length).toBeGreaterThan(0);
     expect(fake.calls[0]!.prompt).toContain('s0: So today we.');
     expect(/\d+\.\d+/.test(fake.calls[0]!.prompt)).toBe(false);
+    // the id list comes before the instructions, so they must not point "below"
+    expect(fake.calls[0]!.prompt).not.toMatch(/below/);
+    expect(fake.calls[0]!.prompt.indexOf('s0:')).toBeLessThan(fake.calls[0]!.prompt.indexOf('Use only ids'));
   });
   it('drops a group whose keepId is not in sentenceIds', async () => {
     const fake = new FakeAiClient(() => ({ groups: [{ sentenceIds: ['s0', 's1'], keepId: 's2', reason: 'x' }] }));
@@ -63,6 +66,8 @@ describe('remove-unnecessary', () => {
     expect(fake.calls[0]!.prompt + fake.calls[0]!.system).toContain('cut tangents');
     expect(fake.calls[0]!.prompt + fake.calls[0]!.system).toContain('medium');
     expect(/\d+\.\d+/.test(fake.calls[0]!.prompt)).toBe(false);
+    expect(fake.calls[0]!.prompt).not.toMatch(/below/);
+    expect(fake.calls[0]!.prompt.indexOf('w3 x3')).toBeLessThan(fake.calls[0]!.prompt.indexOf('Use only ids'));
   });
   it('normalizes reversed ranges and drops unknown ids with a warning', async () => {
     const fake = new FakeAiClient(() => ({ cuts: [

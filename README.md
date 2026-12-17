@@ -39,7 +39,7 @@ WEB_PORT=5175 npm run dev    # UI on http://localhost:5175
 
 ## Data
 
-Everything is stored under `data/` (override with `DATA_DIR`): `projects/` (media, renders, exports), `settings/credentials.json` (mode 0600, never sent to the browser unmasked) and `jobs.json`.
+Everything is stored under `data/` at the repository root, whichever directory the server is started from (override with `DATA_DIR`; a relative path is resolved against the repository root): `projects/` (per project: media, analysis, renders, exports and its `jobs.json`) and `settings/credentials.json` (mode 0600, never sent to the browser unmasked).
 
 ## Notes
 

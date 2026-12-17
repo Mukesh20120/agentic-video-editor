@@ -93,6 +93,11 @@ describe('normalize-loudness', () => {
     const d = await normalizeLoudness.run(ctx, normalizeLoudness.defaultParams);
     expect(d.audio).toEqual([{ kind: 'loudnorm', targetLufs: -14, truePeak: -1.5, lra: 11 }]);
   });
+  it('bounds targetLufs to -70..-5 LUFS', () => {
+    const ok = (targetLufs: number) => normalizeLoudness.paramsSchema.safeParse({ targetLufs }).success;
+    expect([-70, -23, -14, -5].map(ok)).toEqual([true, true, true, true]);
+    expect([-70.1, -100, -4.9, 0, 3].map(ok)).toEqual([false, false, false, false, false]);
+  });
 });
 
 describe('createDefaultRegistry', () => {
