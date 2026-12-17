@@ -4,7 +4,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
 import {
-  OperationRegistry, type Analyzer, type Operation, type Transcriber, type Transcript,
+  OperationRegistry, manualCut, type Analyzer, type Operation, type Transcriber, type Transcript,
 } from '@ave/core';
 import { FakeAiClient } from '../../../../packages/core/test/fakeAi';
 import { ProjectRepository } from '../storage/projectRepo';
@@ -296,6 +296,84 @@ describe('OperationService', () => {
     expect(op).toMatchObject({ status: 'done', params: { tag: 'a', strength: 'low' } });
     expect(op?.result?.removals?.[0]?.id).toBe('r-a');
     expect(ai.calls).toHaveLength(1); // 'a' came from the result cache
+  });
+
+  describe('inline fast path (non-AI ops with cached analyses)', () => {
+    let release: () => void;
+    let svc: OperationService;
+    let q2: JobQueue;
+    const THREE_WORDS: Transcript = {
+      language: 'en',
+      words: ['a', 'b', 'c'].map((t, i) => ({ id: `w${i}`, text: ` ${t}`, start: i, end: i + 0.5, confidence: 1 })),
+      sentences: [],
+    };
+    const boomOp: Operation<Record<string, never>> = {
+      ...detOp, type: 'boom-op', requires: ['transcript'],
+      async run() { throw new Error('boom'); },
+    };
+
+    beforeEach(async () => {
+      await repo.writeAnalysis(projectId, 'transcript', THREE_WORDS);
+      const registry = new OperationRegistry();
+      registry.register(manualCut); registry.register(aiOp); registry.register(detOp); registry.register(boomOp);
+      q2 = new JobQueue(repo, bus);
+      svc = new OperationService(repo, registry, new AnalysisService(repo, [fakeAudio, fakeProbe], fakeTranscriber), ai, q2, bus);
+      const gate = new Promise<void>((r) => { release = r; });
+      q2.register('preview', () => gate); // a slow job holds the single worker
+      q2.enqueue(projectId, 'preview', 'busy', null);
+    });
+    afterEach(async () => { release(); await q2.onIdle(); });
+
+    const opJobs = async () => (await q2.list(projectId)).filter((j) => j.type === 'operation');
+
+    it('add and a params PATCH of manual-cut return the op done with its removals while the queue is busy', async () => {
+      const added = await svc.add(projectId, 'manual-cut', { spans: [{ fromWordId: 'w0', toWordId: 'w0' }] });
+      expect(added).toMatchObject({ status: 'done' });
+      expect(added.result?.removals?.map((r) => r.id)).toEqual(['manual-cut:w0-w0']);
+      expect(added.resultKey).toMatch(/^[0-9a-f]{16}$/);
+      events.length = 0;
+
+      const patched = await svc.update(projectId, added.id, {
+        params: { spans: [{ fromWordId: 'w0', toWordId: 'w0' }, { fromWordId: 'w2', toWordId: 'w1' }] },
+      });
+      expect(patched).toMatchObject({ status: 'done' });
+      expect(patched.result?.removals?.map((r) => r.id)).toEqual(['manual-cut:w0-w0', 'manual-cut:w1-w2']);
+      expect(await opById(added.id)).toMatchObject({ status: 'done', result: patched.result, resultKey: patched.resultKey });
+      expect(events.some((e) => e.kind === 'project')).toBe(true);
+      expect(await opJobs()).toEqual([]); // nothing queued behind the slow job
+      expect(await repo.historyState(projectId)).toEqual({ canUndo: true, canRedo: false });
+
+      // undo restores the earlier result from the cache (the snapshot carries its resultKey)
+      const undone = await repo.undo(projectId);
+      expect(undone?.operations[0]).toMatchObject({ status: 'done', resultKey: added.resultKey });
+    });
+
+    it('an enable PATCH on a pending op completes it inline', async () => {
+      const p = await project();
+      await repo.save({ ...p, operations: [{
+        id: 'op-p', type: 'manual-cut', params: { spans: [{ fromWordId: 'w1', toWordId: 'w1' }] }, enabled: false, order: 0,
+        overrides: { restoredRemovalIds: [] }, status: 'pending',
+      }] });
+      const upd = await svc.update(projectId, 'op-p', { enabled: true });
+      expect(upd).toMatchObject({ status: 'done', enabled: true });
+      expect(upd.result?.removals?.map((r) => r.id)).toEqual(['manual-cut:w1-w1']);
+    });
+
+    it('an inline run that throws marks the op failed with the error, without a job', async () => {
+      const inst = await svc.add(projectId, 'boom-op');
+      expect(inst).toMatchObject({ status: 'failed', error: 'boom' });
+      expect(inst.result).toBeUndefined();
+      expect(await opById(inst.id)).toMatchObject({ status: 'failed', error: 'boom' });
+      expect(await opJobs()).toEqual([]);
+    });
+
+    it('AI ops and ops whose analyses are not cached are still queued', async () => {
+      const a = await svc.add(projectId, 'ai-op');
+      const d = await svc.add(projectId, 'det-op'); // requires probe, not cached yet
+      expect(a.status).toBe('pending');
+      expect(d.status).toBe('pending');
+      expect((await opJobs()).map((j) => (j.payload as { operationId: string }).operationId)).toEqual([a.id, d.id]);
+    });
   });
 
   it('enqueuePending does not duplicate jobs for ops that already have one', async () => {

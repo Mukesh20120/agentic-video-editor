@@ -95,9 +95,11 @@ export class OperationService {
         order: p.operations.reduce((m, o) => Math.max(m, o.order + 1), 0),
         overrides: { restoredRemovalIds: [] }, status: 'pending',
       };
-      await this.commitUserEdit({ ...p, operations: [...p.operations, inst] });
-      this.enqueue(projectId, op, inst.id);
-      return structuredClone(inst);
+      const inline = await this.runInline(p, op, inst);
+      const saved = inline ?? inst;
+      await this.commitUserEdit({ ...p, operations: [...p.operations, saved] });
+      if (!inline) this.enqueue(projectId, op, inst.id);
+      return structuredClone(saved);
     });
   }
 
@@ -135,9 +137,12 @@ export class OperationService {
         }
         next.overrides = { ...next.overrides, restoredRemovalIds: [...ids] };
       }
-      await this.commitUserEdit({ ...p, operations: p.operations.map((o) => (o.id === opId ? next : o)) });
-      if (rerun) this.enqueue(projectId, op, opId);
-      return structuredClone(next);
+      // A pending op (params just changed, or still waiting for its job) is completed inline when it can be.
+      const inline = next.status === 'pending' ? await this.runInline(p, op, next) : undefined;
+      const saved = inline ?? next;
+      await this.commitUserEdit({ ...p, operations: p.operations.map((o) => (o.id === opId ? saved : o)) });
+      if (rerun && !inline) this.enqueue(projectId, op, opId);
+      return structuredClone(saved);
     });
   }
 
@@ -226,40 +231,24 @@ export class OperationService {
     project: Project, inst: OperationInstance, operationId: string,
   ): Promise<void> {
     const projectId = job.projectId;
-    let params: unknown = inst.params;
     try {
       const op = this.registry.get(inst.type);
-      params = this.validateParams(op, inst.params);
+      const params = this.validateParams(op, inst.params);
       await this.analysis.ensure(projectId, op.requires, {
         signal, progress: (pct) => ctx?.progress(pct * 0.9),
       });
-      const key = resultKey(op, params, await this.repo.analysisVersions(projectId));
-      const hit = (await this.repo.resultCache(projectId)).get(key);
+      const key = await this.resultKeyFor(projectId, op, params);
+      const hit = await this.cachedResult(projectId, key);
       if (hit) {
         await this.finish(projectId, operationId, inst.params, { status: 'done', result: hit, resultKey: key });
         return;
       }
       if ((await this.finish(projectId, operationId, inst.params, { status: 'running' })) !== 'ok') return;
 
-      const analyses = new Map<AnalysisKey, unknown>();
-      for (const k of op.requires) {
-        const v = await this.repo.readAnalysis(projectId, k);
-        if (v === undefined) throw new Error(`Analysis '${k}' is missing`);
-        analyses.set(k, v);
-      }
-      const octx: OperationContext = {
-        project,
-        analysis: (<K extends AnalysisKey>(k: K): AnalysisMap[K] => {
-          if (!op.requires.includes(k)) throw new Error(`Operation '${op.type}' did not declare analysis '${k}' in requires`);
-          return analyses.get(k) as AnalysisMap[K];
-        }),
-        ai: this.ai,
-        log: { info: () => {}, warn: (msg) => ctx?.warn(msg) },
-        signal,
-      };
-      const delta = await op.run(octx, params);
-      if (signal.aborted) throw abortError();
-      await this.repo.putResult(projectId, key, delta);
+      const analyses = await this.readAnalyses(projectId, op);
+      const missing = op.requires.find((k) => !analyses.has(k));
+      if (missing) throw new Error(`Analysis '${missing}' is missing`);
+      const delta = await this.execute(project, op, params, key, analyses, signal, (msg) => ctx?.warn(msg));
       await this.finish(projectId, operationId, inst.params, { status: 'done', result: delta, resultKey: key });
     } catch (e) {
       let outcome: Outcome;
@@ -279,6 +268,78 @@ export class OperationService {
   }
 
   // ---- internals ----
+
+  /**
+   * Inline fast path, called under the project lock by add/update: a non-AI op whose required
+   * analyses are all cached is pure and takes milliseconds, so it is computed right here instead of
+   * waiting behind the single job worker (spec §5.6: every toggle, restore or manual cut is reflected
+   * immediately). Uses the same cache lookup and run code as the job handler. Returns the op as
+   * 'done' (or 'failed' with the error, as the job path records it), or undefined when the op must be
+   * queued (AI-capable, or an analysis still has to be computed).
+   */
+  private async runInline(p: Project, op: Operation<any>, inst: OperationInstance): Promise<OperationInstance | undefined> {
+    if (op.aiCapable) return undefined;
+    const analyses = await this.readAnalyses(p.id, op);
+    if (op.requires.some((k) => !analyses.has(k))) return undefined;
+    const next: OperationInstance = structuredClone(inst);
+    try {
+      const params = this.validateParams(op, inst.params);
+      const key = await this.resultKeyFor(p.id, op, params);
+      // Not cancellable (no job): these runs are synchronous-fast. Warnings have no job record to go to.
+      const delta = (await this.cachedResult(p.id, key))
+        ?? await this.execute(p, op, params, key, analyses, new AbortController().signal, () => {});
+      next.status = 'done';
+      next.result = delta;
+      next.resultKey = key;
+      delete next.error;
+    } catch (e) {
+      next.status = 'failed';
+      next.error = errMessage(e);
+      delete next.result;
+      delete next.resultKey;
+    }
+    return next;
+  }
+
+  private async resultKeyFor(projectId: string, op: Operation<any>, params: unknown): Promise<string> {
+    return resultKey(op, params, await this.repo.analysisVersions(projectId));
+  }
+
+  private async cachedResult(projectId: string, key: string): Promise<EditDelta | undefined> {
+    return (await this.repo.resultCache(projectId)).get(key);
+  }
+
+  /** The op's required analyses that are cached (a missing one is simply absent from the map). */
+  private async readAnalyses(projectId: string, op: Operation<any>): Promise<Map<AnalysisKey, unknown>> {
+    const analyses = new Map<AnalysisKey, unknown>();
+    for (const k of op.requires) {
+      const v = await this.repo.readAnalysis(projectId, k);
+      if (v !== undefined) analyses.set(k, v);
+    }
+    return analyses;
+  }
+
+  /** Runs the op and stores its result in the cache under `key` (shared by the job and inline paths). */
+  private async execute(
+    project: Project, op: Operation<any>, params: unknown, key: string,
+    analyses: Map<AnalysisKey, unknown>, signal: AbortSignal, warn: (msg: string) => void,
+  ): Promise<EditDelta> {
+    const octx: OperationContext = {
+      project,
+      analysis: (<K extends AnalysisKey>(k: K): AnalysisMap[K] => {
+        if (!op.requires.includes(k)) throw new Error(`Operation '${op.type}' did not declare analysis '${k}' in requires`);
+        return analyses.get(k) as AnalysisMap[K];
+      }),
+      ai: this.ai,
+      log: { info: () => {}, warn },
+      signal,
+    };
+    const delta = await op.run(octx, params);
+    if (signal.aborted) throw abortError();
+    await this.repo.putResult(project.id, key, delta);
+    return delta;
+  }
+
   private async load(projectId: string): Promise<Project> {
     const p = await this.repo.get(projectId);
     if (!p) throw new ProjectNotFoundError(projectId);
