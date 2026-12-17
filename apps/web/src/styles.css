@@ -36,3 +36,34 @@ table.projects th { font-size: 0.8rem; color: #6b7280; font-weight: 600; }
 .timeline-kept { position: absolute; top: 0; bottom: 0; background: #c9d6f2; }
 .timeline-removal { position: absolute; top: 0; bottom: 0; opacity: 0.85; }
 .timeline-playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: #1c1f24; pointer-events: none; }
+main:has(.editor-page) { max-width: 1400px; }
+.editor-title { display: flex; justify-content: space-between; align-items: center; }
+.editor-title h1 { margin: 0 0 16px; }
+.history-buttons { display: flex; gap: 8px; margin-bottom: 16px; }
+.editor-columns { display: grid; grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr); gap: 16px; margin-top: 16px; align-items: start; }
+.transcript-pane, .operations-panel { background: #fff; border: 1px solid #e1e4e8; border-radius: 8px; padding: 16px; }
+.transcript { max-height: 55vh; overflow-y: auto; line-height: 1.7; }
+.transcript-block { margin: 0 0 10px; }
+.transcript .word { cursor: pointer; border-radius: 3px; }
+.transcript .word:hover { background: #eef2fb; }
+.transcript .word.removed { opacity: 0.75; }
+.transcript .word.current { background: #ffe58f; }
+.op-add { display: flex; gap: 8px; margin-bottom: 12px; }
+.op-add select { flex: 1; min-width: 0; }
+.op-card { border: 1px solid #e1e4e8; border-radius: 8px; padding: 10px 12px; margin-bottom: 10px; display: grid; gap: 8px; }
+.op-card.disabled { opacity: 0.6; }
+.op-head { display: flex; align-items: center; gap: 8px; }
+.op-swatch { width: 10px; height: 10px; border-radius: 50%; }
+.op-toggle { margin-left: auto; font-size: 0.85rem; display: flex; align-items: center; gap: 4px; }
+.op-status { font-size: 0.85rem; }
+.op-error { display: flex; align-items: center; gap: 8px; }
+.op-error .error { margin: 0; flex: 1; }
+.op-params { display: grid; gap: 8px; }
+.schema-field { display: flex; flex-direction: column; gap: 4px; font-size: 0.85rem; color: #4a5059; }
+.schema-fieldset { border: 1px solid #e1e4e8; border-radius: 6px; display: grid; gap: 8px; }
+.schema-field textarea { font: inherit; padding: 6px 8px; border: 1px solid #c8cdd3; border-radius: 6px; }
+.schema-field textarea.invalid { border-color: #b3261e; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.chip { display: inline-flex; align-items: center; gap: 2px; background: #eef0f2; border-radius: 12px; padding: 1px 4px 1px 8px; }
+.chip button { background: none; color: #4a5059; padding: 0 4px; }
+.chip-input { flex: 1; min-width: 100px; padding: 4px 6px; border: 1px solid #c8cdd3; border-radius: 6px; }
