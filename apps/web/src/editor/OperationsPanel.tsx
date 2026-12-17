@@ -85,7 +85,8 @@ function OperationCard({ op, descriptor, job, projectId, run }: CardProps) {
   const hasParams = !!schema?.properties && Object.keys(schema.properties).length > 0;
   const dirty = JSON.stringify(draft) !== JSON.stringify(op.params);
   const label = descriptor?.label ?? op.type;
-  const progress = job ? Math.round(job.progress * 100) : null;
+  // Server job progress is a 0..100 percentage.
+  const progress = job ? Math.round(job.progress) : null;
 
   return (
     <div className={`op-card${op.enabled ? '' : ' disabled'}`} data-testid={`op-${op.type}`}>
@@ -102,7 +103,7 @@ function OperationCard({ op, descriptor, job, projectId, run }: CardProps) {
         {job ? (
           <>
             {job.status === 'queued' ? 'Queued' : 'Running'} {progress}%
-            <progress value={job.progress} max={1} />
+            <progress value={job.progress} max={100} />
           </>
         ) : op.status === 'failed' ? 'Failed' : op.status}
       </div>
