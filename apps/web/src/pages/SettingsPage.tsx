@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../api';
 import type { Settings, SettingsUpdate } from '../api';
+import { Icon } from '../ui/Icon';
 
 type Active = 'oauth' | 'apiKey' | null;
 const DEFAULT_MODEL = 'claude-opus-5-5';
@@ -58,43 +59,76 @@ export function SettingsPage() {
     try { setTestResult(await api.testConnection()); } catch (e) { setError(message(e)); } finally { setBusy(false); }
   };
 
-  if (!saved) return <div><h1>Settings</h1>{error ? <p className="error">{error}</p> : <p className="muted">Loading...</p>}</div>;
-
+  const header = (
+    <div className="page-header">
+      <div>
+        <h1>Settings</h1>
+        <p>Credentials and model used for the AI operations.</p>
+      </div>
+    </div>
+  );
+  if (!saved) {
+    return (
+      <div className="settings-page">
+        {header}
+        {error
+          ? <p className="alert" role="alert"><Icon name="alert" />{error}</p>
+          : <div className="empty-state"><span className="spinner large" /><span>Loading...</span></div>}
+      </div>
+    );
+  }
   return (
     <div className="settings-page">
-      <h1>Settings</h1>
-      <p className="muted">Subscription tokens are for your own personal use only. Use an API key when teammates use this tool.</p>
-      <fieldset className="settings-group">
-        <legend>Active credential</legend>
-        <label><input type="radio" name="active" checked={active === 'oauth'} onChange={() => setActive('oauth')} /> Claude subscription token</label>
-        <label><input type="radio" name="active" checked={active === 'apiKey'} onChange={() => setActive('apiKey')} /> API key</label>
-        <label><input type="radio" name="active" checked={active === null} onChange={() => setActive(null)} /> None</label>
-      </fieldset>
-      <div className="settings-field">
-        <label htmlFor="oauth-token">Claude subscription token</label>
-        <span className="settings-row">
-          <input id="oauth-token" type="password" autoComplete="off" value={oauthToken} placeholder={saved.oauthToken ?? 'Not set'} onChange={(e) => setOauthToken(e.target.value)} />
-          {saved.oauthToken && <button type="button" onClick={() => void clear('oauthToken')}>Clear</button>}
-        </span>
-      </div>
-      <div className="settings-field">
-        <label htmlFor="api-key">API key</label>
-        <span className="settings-row">
-          <input id="api-key" type="password" autoComplete="off" value={apiKey} placeholder={saved.apiKey ?? 'Not set'} onChange={(e) => setApiKey(e.target.value)} />
-          {saved.apiKey && <button type="button" onClick={() => void clear('apiKey')}>Clear</button>}
-        </span>
-      </div>
-      <div className="settings-field">
-        <label htmlFor="model">Model</label>
-        <input id="model" type="text" value={model} onChange={(e) => setModel(e.target.value)} />
-      </div>
+      {header}
+      <section className="panel settings-section">
+        <header>
+          <h2>Claude credentials</h2>
+          <p>Stored on this machine. Saved values are never shown again, only their last characters.</p>
+        </header>
+        <p className="settings-note"><Icon name="alert" />Subscription tokens are for your own personal use only. Use an API key when teammates use this tool.</p>
+        <fieldset className="settings-group">
+          <legend>Active credential</legend>
+          <label className="choice"><input type="radio" name="active" checked={active === 'oauth'} onChange={() => setActive('oauth')} /> Claude subscription token</label>
+          <label className="choice"><input type="radio" name="active" checked={active === 'apiKey'} onChange={() => setActive('apiKey')} /> API key</label>
+          <label className="choice"><input type="radio" name="active" checked={active === null} onChange={() => setActive(null)} /> None</label>
+        </fieldset>
+        <div className="settings-field">
+          <label htmlFor="oauth-token">Claude subscription token</label>
+          <span className="settings-row">
+            <input id="oauth-token" type="password" autoComplete="off" value={oauthToken} placeholder={saved.oauthToken ?? 'Not set'} onChange={(e) => setOauthToken(e.target.value)} />
+            {saved.oauthToken && <button type="button" className="danger-ghost" onClick={() => void clear('oauthToken')}>Clear</button>}
+          </span>
+        </div>
+        <div className="settings-field">
+          <label htmlFor="api-key">API key</label>
+          <span className="settings-row">
+            <input id="api-key" type="password" autoComplete="off" value={apiKey} placeholder={saved.apiKey ?? 'Not set'} onChange={(e) => setApiKey(e.target.value)} />
+            {saved.apiKey && <button type="button" className="danger-ghost" onClick={() => void clear('apiKey')}>Clear</button>}
+          </span>
+        </div>
+      </section>
+      <section className="panel settings-section">
+        <header>
+          <h2>Model</h2>
+          <p>The Claude model id used for retakes, unnecessary-content and other AI operations.</p>
+        </header>
+        <div className="settings-field">
+          <label htmlFor="model">Model</label>
+          <input id="model" type="text" value={model} onChange={(e) => setModel(e.target.value)} />
+        </div>
+      </section>
+      {status && <p className="alert success" role="status"><Icon name="check" />{status}</p>}
+      {testResult && (
+        <p className={testResult.ok ? 'alert success' : 'alert'} role="status">
+          <Icon name={testResult.ok ? 'check' : 'alert'} />{testResult.message}
+        </p>
+      )}
+      {error && <p className="alert" role="alert"><Icon name="alert" />{error}</p>}
       <div className="settings-actions">
+        <button type="button" className="secondary" disabled={busy} onClick={() => void test()}>Test connection</button>
+        <span className="spacer" />
         <button type="button" disabled={busy} onClick={() => void save()}>Save</button>
-        <button type="button" disabled={busy} onClick={() => void test()}>Test connection</button>
       </div>
-      {status && <p className="muted" role="status">{status}</p>}
-      {testResult && <p className={testResult.ok ? 'muted' : 'error'} role="status">{testResult.message}</p>}
-      {error && <p className="error">{error}</p>}
     </div>
   );
 }

@@ -8,6 +8,7 @@ import { Transcript } from '../editor/Transcript';
 import { OperationsPanel } from '../editor/OperationsPanel';
 import { ExportPanel } from '../editor/ExportPanel';
 import { TranscriptLoader } from '../editor/TranscriptLoader';
+import { Icon } from '../ui/Icon';
 import { manualCutAction, orderedSpan, restorePatch, withJob } from '../editor/editActions';
 
 export function EditorPage() {
@@ -93,45 +94,81 @@ export function EditorPage() {
     return () => window.removeEventListener('keydown', onKey);
   }, [history]);
 
-  const back = <p><Link to="/">&larr; Projects</Link></p>;
-  if (error && !detail) return <div>{back}<p className="error">{error}</p></div>;
-  if (!detail || !id) return <div>{back}<p className="muted">Loading...</p></div>;
-
+  const back = (
+    <Link to="/" className="back-link" title="All projects"><Icon name="back" /><span className="sr-only">Projects</span></Link>
+  );
+  if (error && !detail) {
+    return (
+      <div className="editor-page">
+        <div className="editor-header"><div className="editor-heading">{back}<h1>Project</h1></div></div>
+        <p className="alert" role="alert"><Icon name="alert" />{error}</p>
+      </div>
+    );
+  }
+  if (!detail || !id) {
+    return (
+      <div className="editor-page">
+        <div className="empty-state importing-state"><span className="spinner large" /><span>Loading project…</span></div>
+      </div>
+    );
+  }
   const { project, decision, transcript } = detail;
   const importing = project.durationSec === 0;
-
   return (
     <div className="editor-page">
-      {back}
-      <div className="editor-title">
-        <h1>{project.name}</h1>
-        <div className="history-buttons">
-          <button type="button" disabled={!detail.history.canUndo} onClick={() => void history('undo')} title="Ctrl/Cmd-Z">Undo</button>
-          <button type="button" disabled={!detail.history.canRedo} onClick={() => void history('redo')} title="Ctrl/Cmd-Shift-Z">Redo</button>
+      <header className="editor-header">
+        <div className="editor-heading">
+          {back}
+          <div style={{ minWidth: 0 }}>
+            <div className="crumbs"><Link to="/">Projects</Link> /</div>
+            <h1 title={project.name}>{project.name}</h1>
+          </div>
         </div>
-      </div>
-      {error && <p className="error">{error}</p>}
+        <div className="history-buttons">
+          <button type="button" className="secondary" disabled={!detail.history.canUndo} onClick={() => void history('undo')} title="Undo (Ctrl/Cmd-Z)">
+            <Icon name="undo" /><span className="label">Undo</span>
+          </button>
+          <button type="button" className="secondary" disabled={!detail.history.canRedo} onClick={() => void history('redo')} title="Redo (Ctrl/Cmd-Shift-Z)">
+            <Icon name="redo" /><span className="label">Redo</span>
+          </button>
+        </div>
+      </header>
+      {error && <p className="alert" role="alert"><Icon name="alert" />{error}</p>}
       {importing ? (
-        <p className="muted">Importing... the editor will appear when the video is ready.</p>
+        <div className="panel empty-state importing-state">
+          <span className="spinner large" />
+          <span>Importing… the editor will appear when the video is ready.</span>
+        </div>
       ) : (
-        <>
-          <Player
-            src={api.mediaUrl(id, 'proxy.mp4')}
-            kept={decision.keptSegments}
-            captions={decision.captions}
-            onTime={setTime}
-            seekRequest={seekRequest}
-          />
-          <TimelineBar
-            duration={project.durationSec}
-            kept={decision.keptSegments}
-            removals={decision.removals}
-            currentTime={time}
-            onSeek={onSeek}
-          />
-          <div className="editor-columns">
-            <section className="transcript-pane">
-              <h2>Transcript</h2>
+        <div className="editor-layout">
+          <div className="editor-main">
+            <section className="panel stage">
+              <Player
+                src={api.mediaUrl(id, 'proxy.mp4')}
+                kept={decision.keptSegments}
+                captions={decision.captions}
+                onTime={setTime}
+                seekRequest={seekRequest}
+              />
+              <TimelineBar
+                duration={project.durationSec}
+                kept={decision.keptSegments}
+                removals={decision.removals}
+                currentTime={time}
+                onSeek={onSeek}
+              />
+            </section>
+            <section className="panel transcript-pane">
+              <div className="panel-head">
+                <h2><Icon name="text" />Transcript</h2>
+                {transcript && (
+                  <div className="transcript-hints">
+                    <span>Click a word to seek</span>
+                    <span>Select + <kbd>Del</kbd> to cut</span>
+                    <span>Click a struck word to restore</span>
+                  </div>
+                )}
+              </div>
               {transcript ? (
                 <Transcript
                   words={transcript.words}
@@ -144,19 +181,19 @@ export function EditorPage() {
                 />
               ) : <TranscriptLoader projectId={id} operations={project.operations} onChanged={load} />}
             </section>
-            <div className="side-column">
-              <OperationsPanel projectId={id} operations={project.operations} jobs={detail.jobs} onChanged={load} />
-              <ExportPanel
-                projectId={id}
-                kept={decision.keptSegments}
-                exports={project.exports}
-                jobs={detail.jobs}
-                latestPreview={detail.latestPreview}
-                onChanged={load}
-              />
-            </div>
           </div>
-        </>
+          <aside className="editor-side">
+            <OperationsPanel projectId={id} operations={project.operations} jobs={detail.jobs} onChanged={load} />
+            <ExportPanel
+              projectId={id}
+              kept={decision.keptSegments}
+              exports={project.exports}
+              jobs={detail.jobs}
+              latestPreview={detail.latestPreview}
+              onChanged={load}
+            />
+          </aside>
+        </div>
       )}
     </div>
   );

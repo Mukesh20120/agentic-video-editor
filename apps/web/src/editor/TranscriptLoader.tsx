@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { OperationInstance } from '@ave/core';
 import { api, ApiError } from '../api';
 import type { OperationDescriptor } from '../api';
+import { Icon } from '../ui/Icon';
 
 interface Props {
   projectId: string;
@@ -56,21 +57,28 @@ export function TranscriptLoader({ projectId, operations, onChanged }: Props) {
   });
 
   if (starting || running) {
-    return <p className="muted" role="status">Loading transcript... this can take a few minutes for long recordings.</p>;
+    return (
+      <div className="transcript-loader">
+        <div className="loading-row"><span className="spinner" /><p role="status">Loading transcript... this can take a few minutes for long recordings.</p></div>
+      </div>
+    );
   }
   if (failed) {
     return (
       <div className="transcript-loader">
-        <p className="error">{failed.error ?? 'Loading the transcript failed'}</p>
-        {error && <p className="error">{error}</p>}
-        <button type="button" onClick={() => void act(() => api.rerunOperation(projectId, failed.id))}>Retry</button>
+        <p className="alert"><Icon name="alert" />{failed.error ?? 'Loading the transcript failed'}</p>
+        {error && <p className="alert"><Icon name="alert" />{error}</p>}
+        <button type="button" className="secondary" onClick={() => void act(() => api.rerunOperation(projectId, failed.id))}>
+          <Icon name="refresh" />Retry
+        </button>
       </div>
     );
   }
   return (
     <div className="transcript-loader">
-      <p className="muted">The transcript has not been generated yet.</p>
-      {error && <p className="error">{error}</p>}
+      <Icon name="text" size={32} className="muted" />
+      <p className="muted">The transcript has not been generated yet. It is created locally with Whisper.</p>
+      {error && <p className="alert"><Icon name="alert" />{error}</p>}
       <button type="button" onClick={() => void load()}>Load transcript</button>
     </div>
   );

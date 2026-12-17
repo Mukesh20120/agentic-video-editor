@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { FormEvent } from 'react';
+import type { DragEvent, FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import type { FootageType } from '@ave/core';
 import { api } from '../api';
+import { Icon } from '../ui/Icon';
 import type { ProjectSummary } from '../api';
 
 const FOOTAGE_LABELS: Record<FootageType, string> = {
@@ -20,6 +21,25 @@ function formatDuration(sec: number): string {
   return `${h ? `${h}:` : ''}${mm}:${String(r).padStart(2, '0')}`;
 }
 
+function formatBytes(n: number): string {
+  if (n < 1024 * 1024) return `${Math.max(1, Math.round(n / 1024))} KB`;
+  if (n < 1024 ** 3) return `${(n / 1024 ** 2).toFixed(1)} MB`;
+  return `${(n / 1024 ** 3).toFixed(2)} GB`;
+}
+
+/** "5 min ago" style for recent edits, a date otherwise. */
+function formatEdited(iso: string): string {
+  const then = new Date(iso);
+  const mins = Math.round((Date.now() - then.getTime()) / 60000);
+  if (mins < 1) return 'just now';
+  if (mins < 60) return `${mins} min ago`;
+  const hours = Math.round(mins / 60);
+  if (hours < 24) return `${hours} h ago`;
+  const days = Math.round(hours / 24);
+  if (days < 7) return `${days} d ago`;
+  return then.toLocaleDateString();
+}
+
 type Phase =
   | { kind: 'idle' }
   | { kind: 'uploading'; fraction: number }
@@ -35,6 +55,7 @@ export function ProjectsPage() {
   const [file, setFile] = useState<File | null>(null);
   const [phase, setPhase] = useState<Phase>({ kind: 'idle' });
   const [formError, setFormError] = useState<string | null>(null);
+  const [dragging, setDragging] = useState(false);
   const stopWatching = useRef<(() => void) | null>(null);
 
   const refresh = useCallback(async () => {
@@ -130,71 +151,129 @@ export function ProjectsPage() {
 
   const busy = phase.kind !== 'idle';
 
+  const onDrop = (e: DragEvent<HTMLLabelElement>) => {
+    e.preventDefault();
+    setDragging(false);
+    if (busy) return;
+    const dropped = e.dataTransfer.files?.[0];
+    if (dropped) setFile(dropped);
+  };
+
   return (
     <div>
-      <h1>Projects</h1>
+      <div className="page-header">
+        <div>
+          <h1>Projects</h1>
+          <p>Upload a recording, then cut silences, fillers and retakes from its transcript.</p>
+        </div>
+      </div>
 
       <section className="card">
-        <h2>New project</h2>
-        <form onSubmit={onSubmit} className="upload-form">
-          <label>Name
-            <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Untitled" disabled={busy} maxLength={200} />
+        <div className="panel-head"><h2><Icon name="plus" />New project</h2></div>
+        <form onSubmit={onSubmit} className="upload-grid">
+          <label
+            className={`dropzone${dragging ? ' dragging' : ''}${busy ? ' disabled' : ''}`}
+            onDragOver={(e) => { e.preventDefault(); if (!busy) setDragging(true); }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={onDrop}
+          >
+            <input type="file" accept="video/*,audio/*" aria-label="Video file"
+              onChange={(e) => setFile(e.target.files?.[0] ?? null)} disabled={busy} />
+            <span className="dropzone-icon"><Icon name={file ? 'film' : 'upload'} size={22} /></span>
+            {file ? (
+              <>
+                <span className="file-name">{file.name}</span>
+                <span className="hint">{formatBytes(file.size)} · click or drop to replace</span>
+              </>
+            ) : (
+              <>
+                <span><strong>Drop a video here</strong> or click to browse</span>
+                <span className="hint">Video or audio files</span>
+              </>
+            )}
           </label>
-          <label>Footage type
-            <select value={footage} onChange={(e) => setFootage(e.target.value as FootageType)} disabled={busy}>
-              {(Object.keys(FOOTAGE_LABELS) as FootageType[]).map((k) => <option key={k} value={k}>{FOOTAGE_LABELS[k]}</option>)}
-            </select>
-          </label>
-          <label>Language
-            <span className="static-value">English</span>
-          </label>
-          <label>Video file
-            <input type="file" accept="video/*,audio/*" onChange={(e) => setFile(e.target.files?.[0] ?? null)} disabled={busy} />
-          </label>
-          <button type="submit" disabled={busy || !file}>Upload and import</button>
+          <div className="upload-fields">
+            <label className="field">Name
+              <input value={name} onChange={(e) => setName(e.target.value)}
+                placeholder={file ? file.name.replace(/\.[^.]+$/, '') : 'Untitled'} disabled={busy} maxLength={200} />
+            </label>
+            <label className="field">Footage type
+              <select value={footage} onChange={(e) => setFootage(e.target.value as FootageType)} disabled={busy}>
+                {(Object.keys(FOOTAGE_LABELS) as FootageType[]).map((k) => <option key={k} value={k}>{FOOTAGE_LABELS[k]}</option>)}
+              </select>
+            </label>
+            <div className="field">Language
+              <span className="static-value">English</span>
+            </div>
+            <button type="submit" disabled={busy || !file}>
+              {busy ? <span className="spinner" /> : <Icon name="upload" />}
+              Upload and import
+            </button>
+          </div>
         </form>
-
         {phase.kind === 'uploading' && (
           <div className="progress-block">
-            <div>Uploading… {Math.round(phase.fraction * 100)}%</div>
+            <div className="progress-label"><span>Uploading…</span><span>{Math.round(phase.fraction * 100)}%</span></div>
             <progress max={1} value={phase.fraction} />
           </div>
         )}
         {phase.kind === 'ingesting' && (
           <div className="progress-block">
-            <div>{phase.label || 'Importing'}… {Math.round(phase.progress)}%</div>
+            <div className="progress-label"><span>{phase.label || 'Importing'}…</span><span>{Math.round(phase.progress)}%</span></div>
             <progress max={100} value={phase.progress} />
           </div>
         )}
-        {formError && <p className="error" role="alert">{formError}</p>}
+        {formError && <p className="alert" role="alert"><Icon name="alert" />{formError}</p>}
       </section>
 
       <section>
-        <h2>Your projects</h2>
-        {listError && <p className="error" role="alert">{listError}</p>}
-        {deleteError && <p className="error" role="alert">{deleteError}</p>}
-        {projects === null && !listError && <p className="muted">Loading…</p>}
-        {projects?.length === 0 && <p className="muted">No projects yet. Upload a recording above.</p>}
+        <div className="section-head">
+          <h2>Your projects</h2>
+          {projects && projects.length > 0 && <span className="count">{projects.length} {projects.length === 1 ? 'project' : 'projects'}</span>}
+        </div>
+        {listError && <p className="alert" role="alert"><Icon name="alert" />{listError}</p>}
+        {deleteError && <p className="alert" role="alert"><Icon name="alert" />{deleteError}</p>}
+        {projects === null && !listError && (
+          <div className="empty-state"><span className="spinner large" /><span>Loading…</span></div>
+        )}
+        {projects?.length === 0 && (
+          <div className="empty-state panel">
+            <Icon name="film" size={36} />
+            <span>No projects yet. Upload a recording above.</span>
+          </div>
+        )}
         {projects && projects.length > 0 && (
-          <table className="projects">
-            <thead>
-              <tr><th>Name</th><th>Duration</th><th>Language</th><th>Last edited</th><th /></tr>
-            </thead>
-            <tbody>
-              {projects.map((p) => {
-                const importing = p.durationSec === 0;
-                return (
-                  <tr key={p.id}>
-                    <td>{importing ? p.name : <Link to={`/p/${p.id}`}>{p.name}</Link>}</td>
-                    <td>{importing ? <em>Importing…</em> : formatDuration(p.durationSec)}</td>
-                    <td>{p.language === 'en' ? 'English' : p.language}</td>
-                    <td>{new Date(p.updatedAt).toLocaleString()}</td>
-                    <td><button className="link-danger" onClick={() => void onDelete(p)}>Delete</button></td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <div className="project-grid">
+            {projects.map((p) => {
+              const importing = p.durationSec === 0;
+              return (
+                <article className="project-card" key={p.id}>
+                  <div className="project-thumb">
+                    {importing ? (
+                      <span className="importing"><span className="spinner" />Importing…</span>
+                    ) : (
+                      <>
+                        <Icon name="film" size={32} />
+                        <video src={`${api.mediaUrl(p.id, 'proxy.mp4')}#t=0.5`} preload="metadata" muted playsInline tabIndex={-1} />
+                        <span className="duration">{formatDuration(p.durationSec)}</span>
+                      </>
+                    )}
+                  </div>
+                  <div className="project-body">
+                    <div>
+                      {importing ? <span className="name">{p.name}</span> : <Link className="name" to={`/p/${p.id}`}>{p.name}</Link>}
+                      <div className="project-meta" title={new Date(p.updatedAt).toLocaleString()}>
+                        {p.language === 'en' ? 'English' : p.language} · Edited {formatEdited(p.updatedAt)}
+                      </div>
+                    </div>
+                    <button className="danger-ghost icon-only" title={`Delete ${p.name}`} onClick={() => void onDelete(p)}>
+                      <Icon name="trash" /><span className="sr-only">Delete</span>
+                    </button>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
         )}
       </section>
     </div>
