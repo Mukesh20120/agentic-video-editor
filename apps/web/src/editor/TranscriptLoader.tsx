@@ -7,7 +7,7 @@ interface Props {
   projectId: string;
   operations: OperationInstance[];
   /** Called after a change so the page can refetch. */
-  onChanged: () => void;
+  onChanged: () => void | Promise<void>;
 }
 
 /**
@@ -35,20 +35,17 @@ export function TranscriptLoader({ projectId, operations, onChanged }: Props) {
   const failed = loaders.find((o) => o.status === 'failed');
   const running = loaders.some((o) => o.status === 'pending' || o.status === 'running');
 
-  // Once the op exists and is no longer in its old failed state, its status drives the display.
-  useEffect(() => {
-    if (starting && manualCut && manualCut.status !== 'failed') setStarting(false);
-  }, [starting, manualCut]);
-
   const act = async (fn: () => Promise<unknown>) => {
     setError(null);
     setStarting(true);
     try {
       await fn();
-      onChanged();
+      await onChanged();
     } catch (e) {
-      setStarting(false);
       setError(e instanceof ApiError ? e.message : 'Something went wrong');
+    } finally {
+      // `starting` only bridges the request and refetch; after that the real op statuses decide.
+      setStarting(false);
     }
   };
 

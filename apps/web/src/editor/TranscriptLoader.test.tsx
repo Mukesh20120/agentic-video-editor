@@ -22,14 +22,17 @@ const op = (over: Partial<OperationInstance>): OperationInstance => ({
 const flush = () => waitFor(() => expect(api.listOperations).toHaveBeenCalled());
 
 describe('TranscriptLoader', () => {
-  it('adds an empty manual-cut to trigger transcription', async () => {
+  it('adds an empty manual-cut and shows loading until the refetch resolves', async () => {
     const add = vi.spyOn(api, 'addOperation').mockResolvedValue(op({}));
-    const onChanged = vi.fn();
-    const { getByText, findByText } = render(<TranscriptLoader projectId="p1" operations={[op({ id: 's', type: 'remove-silence' })]} onChanged={onChanged} />);
+    let finish!: () => void;
+    const onChanged = vi.fn(() => new Promise<void>((r) => { finish = r; }));
+    const { getByText, findByText, rerender } = render(<TranscriptLoader projectId="p1" operations={[op({ id: 's', type: 'remove-silence' })]} onChanged={onChanged} />);
     fireEvent.click(getByText('Load transcript'));
     await waitFor(() => expect(add).toHaveBeenCalledWith('p1', 'manual-cut', { spans: [] }));
     expect(await findByText(/Loading transcript/)).toBeTruthy();
-    expect(onChanged).toHaveBeenCalled();
+    finish();
+    rerender(<TranscriptLoader projectId="p1" operations={[op({ status: 'pending' })]} onChanged={onChanged} />);
+    expect(await findByText(/Loading transcript/)).toBeTruthy();
   });
 
   it('shows progress while an enabled transcript-requiring op is running', async () => {
@@ -61,8 +64,27 @@ describe('TranscriptLoader', () => {
     await waitFor(() => expect(rerun).toHaveBeenCalledWith('p1', 'o1'));
   });
 
-  it('shows a failed transcript-requiring op other than manual-cut with Retry', async () => {
-    const { findByText } = render(<TranscriptLoader projectId="p1" operations={[op({ id: 'f', type: 'remove-fillers', status: 'failed', error: 'boom' })]} onChanged={() => {}} />);
+  it('shows the error and Retry again when a retried remove-fillers fails again', async () => {
+    const rerun = vi.spyOn(api, 'rerunOperation').mockResolvedValue({ jobId: 'j' });
+    const failed = [op({ id: 'f', type: 'remove-fillers', status: 'failed', error: 'boom' })];
+    const onChanged = vi.fn().mockResolvedValue(undefined);
+    const { findByText, getByText, queryByText } = render(<TranscriptLoader projectId="p1" operations={failed} onChanged={onChanged} />);
+    fireEvent.click(await findByText('Retry'));
+    await waitFor(() => expect(rerun).toHaveBeenCalledWith('p1', 'f'));
+    await waitFor(() => expect(onChanged).toHaveBeenCalled());
     expect(await findByText('boom')).toBeTruthy();
+    expect(getByText('Retry')).toBeTruthy();
+    expect(queryByText(/Loading transcript/)).toBeNull();
+  });
+
+  it('shows the error and Retry again when a rerun of manual-cut fails again', async () => {
+    const rerun = vi.spyOn(api, 'rerunOperation').mockResolvedValue({ jobId: 'j' });
+    const failed = [op({ status: 'failed', error: 'whisper missing' })];
+    const { findByText, getByText, queryByText } = render(<TranscriptLoader projectId="p1" operations={failed} onChanged={() => {}} />);
+    fireEvent.click(await findByText('Retry'));
+    await waitFor(() => expect(rerun).toHaveBeenCalledTimes(1));
+    expect(await findByText('whisper missing')).toBeTruthy();
+    expect(getByText('Retry')).toBeTruthy();
+    expect(queryByText(/Loading transcript/)).toBeNull();
   });
 });
